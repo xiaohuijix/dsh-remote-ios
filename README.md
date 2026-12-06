@@ -86,7 +86,27 @@ node Tools/dsh-bridge.mjs --code 你的口令
 
 点「连接」，成功后进入会话列表。
 
-> 想通过 Tailscale 出门也能用：装好 Tailscale 后，主机地址填这台电脑的 Tailscale IP，其余不变。
+### 4. 出门在外也想用：Tailscale
+
+局域网方案只在家里有效。想在任何网络下访问，用 [Tailscale](https://tailscale.com) 把设备组进同一个虚拟局域网：
+
+```bash
+# 电脑端（Windows 装完后）
+tailscale up
+```
+
+- **电脑和手机都要装**，并用**同一个账号**登录（Tailscale 支持用 GitHub / Google / Microsoft 登录）。
+- 登录后电脑会拿到一个 `100.x.x.x` 地址：`tailscale ip -4`。
+- 手机 App 里「主机地址」填这个 `100.64.x.x`，端口仍是 `3080`。
+
+Tailscale 免费版个人使用 3 用户、100 台设备，够用。打洞成功时是点对点直连（几十毫秒），打洞失败才走中继，仍然可用。
+
+**Windows 防火墙**需要放行桥接端口。只放行 Tailscale 网段与局域网最安全：
+
+```bat
+netsh advfirewall firewall add rule name="DSH Bridge 3080" dir=in action=allow ^
+  protocol=TCP localport=3080 remoteip=100.64.0.0/10,192.168.0.0/16,10.0.0.0/8,172.16.0.0/12
+```
 
 ## 构建
 
