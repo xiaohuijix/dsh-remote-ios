@@ -1,0 +1,67 @@
+name: Build IPA
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: 编译未签名 IPA
+    runs-on: macos-15
+    timeout-minutes: 30
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 显示 Xcode 版本
+        run: xcodebuild -version
+
+      - name: 安装 XcodeGen
+        run: brew install xcodegen
+
+      - name: 生成 Xcode 工程
+        run: xcodegen generate
+
+      - name: 编译
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project DSHRemote.xcodeproj \
+            -scheme DSHRemote \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            -destination 'generic/platform=iOS' \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            clean build
+
+      - name: 打包为 IPA
+        run: |
+          set -euo pipefail
+          APP="build/Build/Products/Release-iphoneos/DSHRemote.app"
+          test -d "$APP" || { echo "没有找到 $APP"; exit 1; }
+          rm -rf Payload dist
+          mkdir -p Payload dist
+          cp -R "$APP" Payload/
+          # ad-hoc 签名：LiveContainer / AltStore 会在安装时重新签名
+          codesign --force --deep --sign - "Payload/DSHRemote.app" || echo "ad-hoc 签名跳过"
+          zip -qry "dist/DSHRemote-unsigned.ipa" Payload
+          ls -lh dist
+          unzip -l "dist/DSHRemote-unsigned.ipa" | head -20
+
+      - name: 上传产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: DSHRemote-ipa
+          path: dist/DSHRemote-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 30
