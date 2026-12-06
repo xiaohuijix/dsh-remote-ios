@@ -6,7 +6,7 @@ struct PairingView: View {
 
     @State private var host: String = ""
     @State private var port: String = "3080"
-    @State private var pairPort: String = "3081"
+    @State private var pairPort: String = ""
     @State private var code: String = ""
     @State private var showAdvanced = false
 
@@ -27,7 +27,7 @@ struct PairingView: View {
                             VStack(spacing: 14) {
                                 field(title: "DSH 端口", prompt: "3080", text: $port)
                                     .keyboardType(.numberPad)
-                                field(title: "配对服务端口", prompt: "3081", text: $pairPort)
+                                field(title: "配对服务端口", prompt: "留空则与 DSH 端口相同", text: $pairPort)
                                     .keyboardType(.numberPad)
                             }
                             .padding(.top, 12)
@@ -68,7 +68,7 @@ struct PairingView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("连接你的 DeepSeek Harness")
                 .font(.title2.bold())
-            Text("在电脑上运行 `dsh-pair`，用固定口令换一个长期有效的会话。之后发消息、看思考过程和命令输出都在手机上完成。")
+            Text("在电脑上运行 `dsh-bridge`，用固定口令换一个长期有效的会话。之后发消息、看思考过程和命令输出都在手机上完成。")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
         }
@@ -79,8 +79,8 @@ struct PairingView: View {
             Text("电脑端准备")
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(.secondary)
-            codeLine("node dsh-pair.mjs --code 你的口令")
-            Text("默认监听 3081 端口；局域网或 Tailscale 内可达即可。")
+            codeLine("node Tools/dsh-bridge.mjs --code 你的口令")
+            Text("它会自动找到本机 DSH 并在 3080 端口监听；局域网或 Tailscale 内可达即可。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -115,10 +115,11 @@ struct PairingView: View {
     }
 
     private func connect() async {
-        guard let portValue = Int(port), let pairPortValue = Int(pairPort) else {
+        guard let portValue = Int(port) else {
             appModel.errorMessage = "端口必须是数字"
             return
         }
+        let pairPortValue = Int(pairPort) ?? 0
         _ = await appModel.connect(host: host, port: portValue, pairPort: pairPortValue, code: code)
     }
 }

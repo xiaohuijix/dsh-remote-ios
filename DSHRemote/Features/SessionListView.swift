@@ -141,7 +141,7 @@ struct SettingsView: View {
                 Section("连接") {
                     LabeledContent("主机", value: appModel.config.host)
                     LabeledContent("DSH 端口", value: String(appModel.config.port))
-                    LabeledContent("配对端口", value: String(appModel.config.pairPort))
+                    LabeledContent("配对端口", value: String(appModel.config.effectivePairPort))
                     if let expires = appModel.config.cookieExpiresAt {
                         LabeledContent("凭据到期", value: relativeDate(expires))
                     }

@@ -4,30 +4,39 @@
 
 和 Codex 的远程模式一样：你在手机上发消息，Agent 在电脑上跑；它的**思考过程、执行的命令、工具输出**都会实时出现在手机屏幕上，你随时可以打断。
 
-> 项目状态：早期版本（v0.1）。核心链路已跑通，UI 仍在打磨。
+> 项目状态：v0.1，核心链路已跑通并在真机链路上验证。
 
 ---
 
-## 它是什么
+## 它解决什么问题
 
-DSH 的 Web GUI 功能很全，但它是为桌面设计的：侧边栏、多列布局，在手机上几乎没法用。
+DSH 的 Web GUI 很完整，但有两个障碍让它没法直接当手机 App 用：
 
-这个项目做了两件事：
+1. **布局是桌面优先的**——侧边栏、多列，手机上几乎没法操作。
+2. **只监听 127.0.0.1，而且每次启动都换访问 token**——手机连不上，连上了也会因为 token 变化而失效。
 
-1. **一个原生 SwiftUI 客户端**，直连 DSH 已有的 HTTP + WebSocket 协议，不修改 DSH 本体。
-2. **一个几十行的配对服务**（`Tools/dsh-pair.mjs`），解决 DSH 每次重启 token 都会变的问题——用固定口令换一个 30 天有效的签名 cookie，重启后不用重新配对。
+这个项目对应做了两件事：一个原生 SwiftUI 客户端，加一个几十行的桥接服务。
 
 ```
-┌─────────────┐   HTTP /api/*        ┌──────────────────┐
-│  iPhone     │ ───────────────────▶ │  DSH Web 服务     │
-│  DSH Remote │   WS /api/remote.mux │  (dsh --profile  │
-│             │ ◀─────────────────── │   web)           │
-└─────────────┘                      └──────────────────┘
-       │                                      ▲
-       │  ① 固定口令换 cookie                  │
-       └────────▶ dsh-pair.mjs ───────────────┘
-                   (读 ~/.dsh/.credentials.yaml)
+┌─────────────┐   HTTP /api/*          ┌──────────────┐
+│  iPhone     │ ─────────────────────▶ │  dsh-bridge  │
+│  DSH Remote │   WS /api/remote.mux   │  :3080       │
+└─────────────┘ ◀───────────────────── └──────┬───────┘
+       │                                       │ 原样转发
+       │  ① 固定口令换 30 天 cookie            ▼
+       └──────────────▶              ┌──────────────────┐
+                                     │  DSH 桌面版       │
+                                     │  127.0.0.1:57918 │
+                                     └──────────────────┘
 ```
+
+桥接做三件事：
+
+1. 自动发现本机正在运行的 DSH 端口（探测带认证挑战的本地 HTTP 服务）；
+2. 把 HTTP 与 WebSocket 原样转发过去，只改写 `Host`，让 DSH 的信任检查通过；
+3. 提供 `/pair`，用固定口令签发一个 30 天有效的签名 cookie——DSH 重启也不用重新配对。
+
+不修改 DSH 本体，不新增后端能力，只复用它的持久签名密钥。
 
 ## 功能
 
@@ -43,23 +52,26 @@ DSH 的 Web GUI 功能很全，但它是为桌面设计的：侧边栏、多列�
 
 ## 快速开始
 
-### 1. 在电脑上启动 DSH Web 服务
+### 1. 打开 DeepSeek Harness 桌面版
+
+桥接会自动发现它在跑的端口，不需要额外配置。
+
+### 2. 启动桥接
+
+双击仓库根目录的 `start-bridge.cmd`，或者：
 
 ```bash
-dsh --profile web --port 3080 --host 192.168.1.20
+node Tools/dsh-bridge.mjs --code 你的口令
 ```
 
-`--host` 要填本机在局域网或 Tailscale 中的**具体地址**（DSH 拒绝绑定 `0.0.0.0` 这种通配地址，这是它的安全设计）。
+它会打印出手机该填的地址，例如：
 
-如果 DSH 的 cookie 有效期不是默认的 30 天，可以在 profile 的 `cordis.patch.yml` 里调整 `cookieMaxAgeDays`。
-
-### 2. 启动配对服务
-
-```bash
-node Tools/dsh-pair.mjs --code 你的口令
 ```
-
-它会读取 `~/.dsh/.credentials.yaml` 里的签名密钥，在 `3081` 端口监听。**口令自己定，别用弱口令。**
+  DSH 目标：  127.0.0.1:57918
+  监听：      http://0.0.0.0:3080
+  手机填：    192.168.1.20
+  口令：      你的口令
+```
 
 ### 3. 在手机上配对
 
@@ -67,12 +79,14 @@ node Tools/dsh-pair.mjs --code 你的口令
 
 | 字段 | 值 |
 | --- | --- |
-| 主机地址 | `192.168.1.20`（或 Tailscale IP） |
+| 主机地址 | 上一步打印的「手机填」那一行（或 Tailscale IP） |
 | DSH 端口 | `3080` |
-| 配对端口 | `3081` |
+| 配对端口 | 留空（默认与 DSH 端口相同） |
 | 固定口令 | 你自己设的口令 |
 
 点「连接」，成功后进入会话列表。
+
+> 想通过 Tailscale 出门也能用：装好 Tailscale 后，主机地址填这台电脑的 Tailscale IP，其余不变。
 
 ## 构建
 
@@ -80,11 +94,11 @@ node Tools/dsh-pair.mjs --code 你的口令
 
 推送代码后 [`.github/workflows/build.yml`](.github/workflows/build.yml) 会自动编译：
 
-1. 在仓库的 **Actions** 页打开最新一次 `Build IPA`
-2. 下载 `DSHRemote-ipa` 产物
-3. 用 LiveContainer / SideStore / AltStore 安装
+1. 打开仓库的 **Actions** 页，进入最新一次 `Build IPA`
+2. 在页面底部下载 `DSHRemote-ipa` 产物
+3. 解压得到 `.ipa`，用 LiveContainer / SideStore / AltStore 安装
 
-产物是**未签名（ad-hoc）**的 IPA，侧载工具会在安装时重新签名。
+产物是 ad-hoc 签名的 IPA，侧载工具会在安装时重新签名。
 
 ### 本地 Xcode
 
@@ -100,7 +114,7 @@ open DSHRemote.xcodeproj
 
 ## 协议说明
 
-客户端只实现 DSH 已有的若干端点，不新增后端逻辑。
+客户端只实现 DSH 已有的端点，不新增后端逻辑。
 
 **一元调用**（`POST /api/<endpoint>`）：
 
@@ -113,21 +127,15 @@ open DSHRemote.xcodeproj
 }
 ```
 
-响应：
+响应是 `{ "type": "server-response", "result": { "ok": true, "value": … } }`；失败时 `result` 为 `{ "ok": false, "error": { "code", "message" } }`。
 
-```json
-{ "type": "server-response", "rpcId": "…", "result": { "ok": true, "value": { … } } }
-```
-
-失败时 `result` 为 `{ "ok": false, "error": { "code": "…", "message": "…" } }`。
-
-**流式调用**（`WS /api/remote.mux`），请求帧：
+**流式调用**（`WS /api/remote.mux`）的请求帧：
 
 ```json
 { "type": "open", "streamId": "s1", "endpoint": "session/follow", "payload": { "args": { "request": { … } } } }
 ```
 
-下行帧：`{"type":"item","streamId":"s1","value":<帧>}`，其中 `<帧>` 可能是 `snapshot`、`event` 或 `assistant-stream`。
+下行帧是 `{"type":"item","streamId":"s1","value":<帧>}`，`<帧>` 可能是 `snapshot`、`event` 或 `assistant-stream`。
 
 用到的端点：`session/list`、`session/page`、`session/create`、`session/prompt`、`session/cancel`、`session/follow`。
 
@@ -135,30 +143,33 @@ open DSHRemote.xcodeproj
 
 DSH 的助手输出有两路：
 
-- **持久事件**（`assistant/message`）：一条消息落盘后推送，内容是完整的 reasoning / text 块。
+- **持久事件**（`assistant/message`）：消息落盘后推送，内容是完整的 reasoning / text 块；
 - **瞬时帧**（`assistant-stream`）：模型 token 级别的增量，只在 `session/follow` 里出现。
 
-客户端把瞬时帧拼成光标下方的「思考中 / 生成中」区块，等持久事件到达后再用正式消息替换。
+客户端把瞬时帧拼成光标下方的「思考中 / 生成中」区块，等持久事件到达后再用正式消息替换。代码在 `DSHRemote/Core/Timeline.swift`。
 
 ## 认证模型
 
-DSH 的 Web 认证是这样的：
+DSH 的 Web 认证：
 
-- 进程启动时生成一个随机 launch token，只出现在打印的 URL 里；
-- 浏览器用它换一个 HMAC 签名的 HttpOnly cookie，有效期 `cookieMaxAgeDays`（默认 30 天）；
+- 进程启动时生成随机 launch token，只出现在打印的 URL 里；
+- 用它换一个 HMAC 签名的 HttpOnly cookie，有效期 `cookieMaxAgeDays`（默认 30 天）；
 - 签名密钥持久化在 `~/.dsh/.credentials.yaml` 的 `client-connection/browser-session` 记录里。
 
-`dsh-pair.mjs` 复用这个持久密钥，用固定口令签发同样格式的 cookie。所以：
+`dsh-bridge` 复用这个持久密钥，用固定口令签发同样格式的 cookie。因此：
 
 - DSH 重启 → cookie 仍有效 → **不用重新配对**
 - cookie 过期（30 天）→ App 用保存的口令自动续期
 
+cookie 里的 authority 是 DSH 自己的 `127.0.0.1:<port>`，桥接转发时把 `Host` 改写成同样的值，所以 DSH 的校验能通过。
+
 ## 安全
 
-- 配对服务只在**可信网络**（局域网 / Tailscale）暴露，不要直接映射到公网。
-- 口令比较使用常量时间比较，连续失败会触发 60 秒限速。
+- 桥接只应暴露在**可信网络**（局域网 / Tailscale），不要直接映射到公网。
+- 口令比较使用常量时间比较，连续失败触发 60 秒限速。
 - 口令与 cookie 存在 iOS Keychain（`kSecAttrAccessibleAfterFirstUnlock`）。
 - 拿到 cookie 等于拿到这台电脑上 DSH 的完整操作权限——它的能力就是执行命令。请像对待 SSH 私钥一样对待它。
+- 桥接会转发 DSH 的全部接口，包括 `${HOME}` 下的文件读写等能力。别把它暴露给不受信的人。
 
 ## 目录结构
 
@@ -168,7 +179,9 @@ DSHRemote/
   Core/           协议客户端、模型、事件归约
   Features/       配对页、会话列表、对话页、组件
 Tools/
-  dsh-pair.mjs    配对服务
+  dsh-bridge.mjs  局域网桥接 + 固定口令配对（推荐）
+  dsh-pair.mjs    只做配对，适合 DSH 已监听局域网的场景
+start-bridge.cmd  Windows 一键启动桥接
 project.yml       XcodeGen 工程定义
 .github/          CI
 ```

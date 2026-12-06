@@ -9,7 +9,7 @@ public struct ConnectionConfig: Codable, Equatable, Sendable {
     public var cookie: String?
     public var cookieExpiresAt: Double?
 
-    public init(host: String = "", port: Int = 3080, pairPort: Int = 3081, code: String = "", cookie: String? = nil, cookieExpiresAt: Double? = nil) {
+    public init(host: String = "", port: Int = 3080, pairPort: Int = 0, code: String = "", cookie: String? = nil, cookieExpiresAt: Double? = nil) {
         self.host = host
         self.port = port
         self.pairPort = pairPort
@@ -20,6 +20,11 @@ public struct ConnectionConfig: Codable, Equatable, Sendable {
 
     public var isConfigured: Bool {
         !host.trimmingCharacters(in: .whitespaces).isEmpty && port > 0
+    }
+
+    /// 实际使用的配对端口：未单独指定时与 DSH 端口相同（桥接模式）。
+    public var effectivePairPort: Int {
+        pairPort > 0 ? pairPort : port
     }
 
     /// 用作 cookie authority 的 `host:port`。
@@ -89,7 +94,7 @@ public actor DSHClient {
         guard config.isConfigured else {
             throw PairingFailure(errorDescription: "还没有填写主机地址")
         }
-        guard let url = URL(string: "http://\(authorityHost(config.host)):\(config.pairPort)/pair") else {
+        guard let url = URL(string: "http://\(authorityHost(config.host)):\(config.effectivePairPort)/pair") else {
             throw PairingFailure(errorDescription: "主机地址不合法")
         }
         var request = URLRequest(url: url)
