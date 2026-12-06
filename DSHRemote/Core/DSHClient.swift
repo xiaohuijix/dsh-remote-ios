@@ -22,22 +22,43 @@ public struct ConnectionConfig: Codable, Equatable, Sendable {
         !host.trimmingCharacters(in: .whitespaces).isEmpty && port > 0
     }
 
+    /// 目标是否是纯 IPv4 字面量（局域网 / Tailscale 地址）。
+    public var looksLikeIPAddress: Bool {
+        let trimmed = host.trimmingCharacters(in: .whitespaces)
+        let parts = trimmed.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 4 else { return false }
+        return parts.allSatisfy { part in
+            guard let value = Int(part), (0...255).contains(value) else { return false }
+            return String(value) == part || part == "0"
+        }
+    }
+
+    /// 传输协议：IP 与 localhost 走明文 http，域名走 https（Cloudflare 隧道等）。
+    public var scheme: String {
+        let trimmed = host.trimmingCharacters(in: .whitespaces).lowercased()
+        if trimmed.isEmpty || trimmed == "localhost" || trimmed == "127.0.0.1" { return "http" }
+        return looksLikeIPAddress ? "http" : "https"
+    }
+
     /// 实际使用的配对端口：未单独指定时与 DSH 端口相同（桥接模式）。
     public var effectivePairPort: Int {
         pairPort > 0 ? pairPort : port
     }
 
-    /// 用作 cookie authority 的 `host:port`。
+    /// URL 里的 authority。https（隧道）走默认 443 端口，不带端口号。
     public var authority: String {
         let trimmed = host.trimmingCharacters(in: .whitespaces)
+        let hostPart: String
         if trimmed.contains(":") && !trimmed.hasPrefix("[") {
-            return "[\(trimmed)]:\(port)"
+            hostPart = "[\(trimmed)]"
+        } else {
+            hostPart = trimmed
         }
-        return "\(trimmed):\(port)"
+        return scheme == "https" ? hostPart : "\(hostPart):\(port)"
     }
 
     public var baseURL: URL? {
-        URL(string: "http://\(authority)")
+        URL(string: "\(scheme)://\(authority)")
     }
 
     public var isValidCookie: Bool {
@@ -94,7 +115,7 @@ public actor DSHClient {
         guard config.isConfigured else {
             throw PairingFailure(errorDescription: "还没有填写主机地址")
         }
-        guard let url = URL(string: "http://\(authorityHost(config.host)):\(config.effectivePairPort)/pair") else {
+        guard let url = URL(string: "\(config.scheme)://\(config.authority)/pair") else {
             throw PairingFailure(errorDescription: "主机地址不合法")
         }
         var request = URLRequest(url: url)
@@ -283,7 +304,7 @@ public actor DSHClient {
             try await pair()
         }
         var components = URLComponents()
-        components.scheme = "ws"
+        components.scheme = config.scheme == "https" ? "wss" : "ws"
         components.host = config.host
         components.port = config.port
         components.path = "/api/remote.mux"
