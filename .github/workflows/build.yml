@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -65,3 +65,15 @@ jobs:
           path: dist/DSHRemote-unsigned.ipa
           if-no-files-found: error
           retention-days: 30
+
+      - name: 打 tag 时发布 Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/DSHRemote-unsigned.ipa
+          name: ${{ github.ref_name }}
+          body: |
+            未签名 IPA，用 LiveContainer / SideStore / AltStore 侧载安装。
+
+            配套的配对桥接在仓库 `Tools/dsh-bridge.mjs`，用 `start-bridge.cmd` 启动。
+          generate_release_notes: true
