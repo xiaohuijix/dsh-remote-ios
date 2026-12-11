@@ -175,6 +175,7 @@ struct AAChatView: View {
                     in: RoundedRectangle(cornerRadius: 18, style: .continuous)
                 )
                 .foregroundStyle(.white)
+                .modifier(SentFlightModifier(animated: item.isLocal))
         }
     }
 
@@ -182,5 +183,27 @@ struct AAChatView: View {
         RevealMessageBody(text: item.displayText)
             .padding(.vertical, 2)
             .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// 发送后气泡的入场：从输入区方向沿弧线飞入，轻微过冲。
+private struct SentFlightModifier: ViewModifier {
+    let animated: Bool
+    @State private var landed = false
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(landed ? 1 : 0)
+            .offset(x: landed ? 0 : 46, y: landed ? 0 : 96)
+            .scaleEffect(landed ? 1 : 0.88, anchor: .bottomTrailing)
+            .onAppear {
+                if animated {
+                    withAnimation(.spring(response: 0.46, dampingFraction: 0.7)) {
+                        landed = true
+                    }
+                } else {
+                    landed = true
+                }
+            }
     }
 }

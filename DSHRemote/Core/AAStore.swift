@@ -132,16 +132,23 @@ final class AAChatModel: ObservableObject {
         guard !trimmed.isEmpty else { return }
         sending = true
         errorMessage = nil
+
+        // 乐观更新：先本地显示，动画立即开始，不等服务端返回
+        let pending = AATimelineItem.localUserMessage(text: trimmed)
+        items.append(pending)
+
         defer { sending = false }
         do {
             _ = try await service.sendMessage(sessionId: session.id, content: trimmed)
         } catch let AAServiceError.http(code, body) {
+            items.removeAll { $0.id == pending.id }
             if code == 409 {
                 errorMessage = "会话正在运行，等这一轮结束或先点「打断」再发"
             } else {
                 errorMessage = "发送失败（HTTP \(code)）：\(body.prefix(160))"
             }
         } catch {
+            items.removeAll { $0.id == pending.id }
             errorMessage = error.localizedDescription
         }
     }

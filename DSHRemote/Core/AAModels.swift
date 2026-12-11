@@ -129,3 +129,24 @@ extension JSONValue {
         displayText
     }
 }
+
+extension AATimelineItem {
+    /// 本地乐观消息：发出去先显示，WS 回来后由真实条目替换。
+    static func localUserMessage(text: String) -> AATimelineItem {
+        AATimelineItem(
+            id: "local_\(UUID().uuidString)",
+            type: "message",
+            role: "user",
+            status: "done",
+            content: .object(["text": .string(text)]),
+            createdAt: ISO8601DateFormatter().string(from: Date()),
+            updatedAt: nil,
+            orderSeq: Int.max
+        )
+    }
+
+    /// 是否本地乐观消息（还没被服务端确认）。
+    var isLocal: Bool {
+        id.hasPrefix("local_")
+    }
+}
