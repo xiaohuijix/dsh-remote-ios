@@ -133,14 +133,19 @@ actor AAService {
 
     private struct EmptyBody: Encodable {}
 
+    /// 直接拼在 origin 后面，保留查询串（appendingPathComponent 会把 ? 编码掉）。
+    private func url(_ path: String) -> URL {
+        URL(string: base.absoluteString + path) ?? base
+    }
+
     private func get<T: Decodable>(_ path: String) async throws -> T {
-        var request = URLRequest(url: base.appendingPathComponent(path.hasPrefix("/") ? String(path.dropFirst()) : path))
+        var request = URLRequest(url: url(path))
         request.httpMethod = "GET"
         return try await perform(request)
     }
 
     private func post<T: Decodable, B: Encodable>(_ path: String, body: B, authorized: Bool = true) async throws -> T {
-        var request = URLRequest(url: base.appendingPathComponent(path.hasPrefix("/") ? String(path.dropFirst()) : path))
+        var request = URLRequest(url: url(path))
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try encoder.encode(body)
@@ -148,7 +153,7 @@ actor AAService {
     }
 
     private func postVoid<B: Encodable>(_ path: String, body: B) async throws {
-        var request = URLRequest(url: base.appendingPathComponent(path.hasPrefix("/") ? String(path.dropFirst()) : path))
+        var request = URLRequest(url: url(path))
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try encoder.encode(body)
@@ -156,7 +161,7 @@ actor AAService {
     }
 
     private func send(_ path: String, method: String) async throws {
-        var request = URLRequest(url: base.appendingPathComponent(path.hasPrefix("/") ? String(path.dropFirst()) : path))
+        var request = URLRequest(url: url(path))
         request.httpMethod = method
         _ = try await sendRaw(request, authorized: true)
     }

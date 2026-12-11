@@ -18,7 +18,7 @@ struct RootView: View {
 
     var body: some View {
         if appModel.loggedIn {
-            AASessionListView()
+            AADeviceListView()
         } else {
             AALoginView()
         }
