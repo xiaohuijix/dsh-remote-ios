@@ -72,8 +72,24 @@ jobs:
         with:
           files: dist/DSHRemote-unsigned.ipa
           name: ${{ github.ref_name }}
+          generate_release_notes: false
           body: |
-            未签名 IPA，用 LiveContainer / SideStore / AltStore 侧载安装。
+            DSH Remote —— 通过 Agents Anywhere 中转，在手机上远程使用电脑上的 DeepSeek Harness。
 
-            配套的配对桥接在仓库 `Tools/dsh-bridge.mjs`，用 `start-bridge.cmd` 启动。
-          generate_release_notes: true
+            **功能**
+            - 用 Agents Anywhere 账号登录（邮箱 + 密码）
+            - 列出已配对设备，点进设备查看它上面的 DSH 会话
+            - 打开会话实时同步对话（WebSocket 事件流）
+            - 只读模式点「开启接管」后可发送消息、打断运行
+
+            **安装**
+            未签名 IPA，用 LiveContainer / SideStore / AltStore 侧载。
+            装好后打开，用 Agents Anywhere 账号登录即可。
+
+            **电脑端依赖**
+            需要运行 Agents Anywhere Connector：
+            `uvx anywhere-cli start` 或安装 `@agents-anywhere/dsh-bridge-next` 插件。
+
+            **协议**
+            本应用基于 Agents Anywhere 的 v2 API（`/api/v2/*`）与其 WebSocket 事件流实现，
+            遵循其开源协议；服务与中转由 Agents Anywhere 提供。
