@@ -102,14 +102,10 @@ struct AAChatView: View {
     }
 
     private func assistantBubble(_ item: AATimelineItem) -> some View {
-        HStack {
-            RevealMessageBody(text: item.displayText)
-                .padding(.horizontal, 15)
-                .padding(.vertical, 12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .liquidGlassCard(cornerRadius: 18)
-            Spacer(minLength: 24)
-        }
+        // 助手消息不加气泡背景，直接铺在对话流里
+        RevealMessageBody(text: item.displayText)
+            .padding(.vertical, 2)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var composer: some View {
@@ -158,6 +154,6 @@ struct AAChatView: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
         }
-        .background(.bar)
+        .liquidGlassCard(cornerRadius: 22)
     }
 }
