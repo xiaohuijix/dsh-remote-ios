@@ -1,4 +1,5 @@
 import SwiftUI
+import MarkdownUI
 
 // MARK: - 段落出现动画
 
@@ -28,35 +29,27 @@ struct RevealParagraph: View {
     }
 }
 
-/// 已完成的整条消息：每个段落依次出现。
+/// 已完成的整条助手消息：用 Markdown 渲染，整块淡入。
+/// MarkdownUI 会处理表格、代码块、列表、引用、链接等 DSH 输出里的结构。
 struct RevealMessageBody: View {
     let text: String
 
-    private var paragraphs: [String] {
-        text
-            .components(separatedBy: "\n\n")
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-    }
+    @State private var visible = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ForEach(Array(paragraphs.enumerated()), id: \.offset) { index, paragraph in
-                if isTable(paragraph) {
-                    TableView(markdown: paragraph)
-                        .transition(.opacity)
-                        .animation(.easeIn(duration: 0.35).delay(Double(index) * 0.08), value: paragraph)
-                } else {
-                    RevealParagraph(text: paragraph, delay: Double(index) * 0.08)
+        Markdown(text)
+            .markdownTheme(.gitHub)
+            .markdownTextStyle {
+                FontSize(15)
+            }
+            .textSelection(.enabled)
+            .opacity(visible ? 1 : 0)
+            .offset(y: visible ? 0 : 12)
+            .onAppear {
+                withAnimation(.spring(response: 0.52, dampingFraction: 0.62)) {
+                    visible = true
                 }
             }
-        }
-    }
-
-    private func isTable(_ text: String) -> Bool {
-        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
-        guard lines.count >= 2 else { return false }
-        return lines[1].contains("|") && lines[1].contains("-")
     }
 }
 

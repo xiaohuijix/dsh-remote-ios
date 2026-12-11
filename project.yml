@@ -17,12 +17,19 @@ settings:
     CODE_SIGNING_REQUIRED: "NO"
     CODE_SIGNING_ALLOWED: "NO"
 
+packages:
+  MarkdownUI:
+    url: https://github.com/gonzalezreal/swift-markdown-ui
+    from: "2.4.0"
+
 targets:
   DSHRemote:
     type: application
     platform: iOS
     sources:
       - path: DSHRemote
+    dependencies:
+      - package: MarkdownUI
     info:
       path: DSHRemote/Info.plist
       properties:
