@@ -7,8 +7,8 @@ struct AASessionListView: View {
     var body: some View {
         NavigationStack {
             List {
-                devicesSection
                 sessionsSection
+                devicesSection
             }
             .listStyle(.insetGrouped)
             .navigationTitle("会话")
