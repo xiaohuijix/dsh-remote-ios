@@ -42,7 +42,17 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
-            clean build
+            clean build 2>&1 | tee build.log
+
+      - name: 编译失败时输出日志摘要
+        if: failure()
+        run: |
+          {
+            echo '## 编译失败日志（末尾 200 行）'
+            echo '```text'
+            tail -200 build.log 2>/dev/null || echo 'build.log 不存在'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: 打包为 IPA
         run: |
