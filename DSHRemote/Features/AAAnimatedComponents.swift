@@ -1,0 +1,234 @@
+import SwiftUI
+
+// MARK: - 段落出现动画
+
+/// 一段文字：从下方淡入、上移、轻微过冲后回弹到正确位置。
+struct RevealParagraph: View {
+    let text: String
+    var delay: Double = 0
+    var font: Font = .callout
+    var color: Color = .primary
+
+    @State private var visible = false
+
+    var body: some View {
+        Text(text)
+            .font(font)
+            .foregroundStyle(color)
+            .opacity(visible ? 1 : 0)
+            .offset(y: visible ? 0 : 14)
+            .onAppear {
+                withAnimation(
+                    .spring(response: 0.52, dampingFraction: 0.62)
+                    .delay(delay)
+                ) {
+                    visible = true
+                }
+            }
+    }
+}
+
+/// 已完成的整条消息：每个段落依次出现。
+struct RevealMessageBody: View {
+    let text: String
+
+    private var paragraphs: [String] {
+        text
+            .components(separatedBy: "\n\n")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(Array(paragraphs.enumerated()), id: \.offset) { index, paragraph in
+                if isTable(paragraph) {
+                    TableView(markdown: paragraph)
+                        .transition(.opacity)
+                        .animation(.easeIn(duration: 0.35).delay(Double(index) * 0.08), value: paragraph)
+                } else {
+                    RevealParagraph(text: paragraph, delay: Double(index) * 0.08)
+                }
+            }
+        }
+    }
+
+    private func isTable(_ text: String) -> Bool {
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+        guard lines.count >= 2 else { return false }
+        return lines[1].contains("|") && lines[1].contains("-")
+    }
+}
+
+/// 从左往右逐字淡入（用于短文本、标题、工具摘要）。
+struct CharRevealText: View {
+    let text: String
+    var font: Font = .callout
+    var color: Color = .primary
+    var charDelay: Double = 0.018
+    var startDelay: Double = 0
+
+    @State private var visibleCount = 0
+
+    var body: some View {
+        let chars = Array(text)
+        let shown = String(chars.prefix(visibleCount))
+
+        Text(shown)
+            .font(font)
+            .foregroundStyle(color)
+            .onAppear {
+                visibleCount = 0
+                for index in chars.indices {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + startDelay + Double(index) * charDelay) {
+                        withAnimation(.easeOut(duration: 0.12)) {
+                            visibleCount = index + 1
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// MARK: - 表格
+
+/// 极简 Markdown 表格渲染：输出完成后整体淡入。
+struct TableView: View {
+    let markdown: String
+    @State private var appeared = false
+
+    private var rows: [[String]] {
+        markdown
+            .split(separator: "\n")
+            .map { line in
+                line
+                    .trimmingCharacters(in: .whitespaces)
+                    .trimmingCharacters(in: CharacterSet(charactersIn: "|"))
+                    .components(separatedBy: "|")
+                    .map { $0.trimmingCharacters(in: .whitespaces) }
+            }
+            .filter { !$0.allSatisfy { $0.allSatisfy { $0 == "-" || $0 == ":" || $0 == " " } } }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(rows.enumerated()), id: \.offset) { rowIndex, row in
+                HStack(spacing: 0) {
+                    ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
+                        Text(cell)
+                            .font(.caption)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.vertical, 6)
+                            .padding(.horizontal, 8)
+                    }
+                }
+                if rowIndex == 0 {
+                    Divider()
+                }
+                if rowIndex < rows.count - 1 {
+                    Divider().opacity(0.4)
+                }
+            }
+        }
+        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 10))
+        .opacity(appeared ? 1 : 0)
+        .onAppear {
+            withAnimation(.easeIn(duration: 0.4)) {
+                appeared = true
+            }
+        }
+    }
+}
+
+// MARK: - 思考折叠
+
+struct ReasoningDisclosure: View {
+    let text: String
+    @State private var expanded = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button {
+                withAnimation(.snappy(duration: 0.24)) { expanded.toggle() }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "brain")
+                        .font(.caption2)
+                    Text("思考")
+                        .font(.caption.weight(.medium))
+                    Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                        .font(.caption2)
+                    Spacer()
+                }
+                .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+
+            if expanded {
+                Text(text)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.leading, 18)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+    }
+}
+
+// MARK: - 工具调用
+
+struct ToolCallRow: View {
+    let title: String
+    let detail: String
+    @State private var expanded = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Button {
+                withAnimation(.snappy(duration: 0.22)) { expanded.toggle() }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "wrench.and.screwdriver")
+                        .font(.caption2)
+                    Text(title)
+                        .font(.caption.weight(.medium))
+                        .lineLimit(1)
+                    Spacer()
+                    if !detail.isEmpty {
+                        Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                            .font(.caption2)
+                    }
+                }
+                .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+
+            if expanded && !detail.isEmpty {
+                Text(detail)
+                    .font(.caption2)
+                    .monospaced()
+                    .foregroundStyle(.tertiary)
+                    .padding(.leading, 18)
+                    .lineLimit(12)
+                    .transition(.opacity)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+// MARK: - 玻璃容器
+
+extension View {
+    /// iOS 26+ 用系统液态玻璃，低版本退回材质背景。
+    @ViewBuilder
+    func liquidGlassCard(cornerRadius: CGFloat = 20) -> some View {
+        if #available(iOS 26.0, *) {
+            self
+                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: cornerRadius))
+        } else {
+            self
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: cornerRadius))
+        }
+    }
+}

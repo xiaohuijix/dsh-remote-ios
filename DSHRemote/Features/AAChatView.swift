@@ -34,17 +34,20 @@ struct AAChatView: View {
     private var messages: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 12) {
+                LazyVStack(alignment: .leading, spacing: 14) {
                     ForEach(model.items) { item in
                         row(for: item)
                             .id(item.id)
                     }
                 }
-                .padding(16)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 18)
             }
             .onChange(of: model.items.count) { _, _ in
                 if let last = model.items.last {
-                    withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
+                    withAnimation(.easeOut(duration: 0.25)) {
+                        proxy.scrollTo(last.id, anchor: .bottom)
+                    }
                 }
             }
             .overlay {
@@ -59,47 +62,54 @@ struct AAChatView: View {
     private func row(for item: AATimelineItem) -> some View {
         switch item.type {
         case "tool":
-            toolRow(item)
+            ToolCallRow(
+                title: item.toolTitle ?? "工具调用",
+                detail: item.displayText
+            )
+
         case "system":
-            if !item.displayText.isEmpty {
-                Text(item.displayText)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(.vertical, 2)
+            let text = item.displayText
+            if text.isEmpty {
+                EmptyView()
+            } else if item.content?.string("kind") == "reasoning" || text.count > 24 {
+                ReasoningDisclosure(text: text)
+            } else {
+                CharRevealText(text: text, font: .caption, color: .secondary)
             }
+
         default:
-            bubble(item)
+            if item.isUser {
+                userBubble(item)
+            } else {
+                assistantBubble(item)
+            }
         }
     }
 
-    private func bubble(_ item: AATimelineItem) -> some View {
+    private func userBubble(_ item: AATimelineItem) -> some View {
         HStack {
-            if item.isUser { Spacer(minLength: 40) }
+            Spacer(minLength: 44)
             Text(item.displayText)
                 .font(.callout)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
+                .padding(.horizontal, 15)
+                .padding(.vertical, 11)
                 .background(
-                    item.isUser ? Color.accentColor : Color(.secondarySystemBackground),
-                    in: RoundedRectangle(cornerRadius: 14)
+                    Color.accentColor.opacity(0.9),
+                    in: RoundedRectangle(cornerRadius: 18)
                 )
-                .foregroundStyle(item.isUser ? .white : .primary)
-            if !item.isUser { Spacer(minLength: 40) }
+                .foregroundStyle(.white)
         }
-        .frame(maxWidth: .infinity, alignment: item.isUser ? .trailing : .leading)
     }
 
-    private func toolRow(_ item: AATimelineItem) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: "wrench.and.screwdriver")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Text(item.toolTitle ?? "工具")
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.secondary)
-            Spacer()
+    private func assistantBubble(_ item: AATimelineItem) -> some View {
+        HStack {
+            RevealMessageBody(text: item.displayText)
+                .padding(.horizontal, 15)
+                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .liquidGlassCard(cornerRadius: 18)
+            Spacer(minLength: 24)
         }
-        .padding(.vertical, 2)
     }
 
     private var composer: some View {
