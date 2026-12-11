@@ -29,24 +29,51 @@ struct RevealParagraph: View {
     }
 }
 
-/// 已完成的整条助手消息：用 Markdown 渲染，整块淡入。
-/// MarkdownUI 会处理表格、代码块、列表、引用、链接等 DSH 输出里的结构。
+/// 已完成的整条助手消息：按插件注入的分段标记切开，逐段入场。
+/// MarkdownUI 处理表格、代码块、列表、引用、链接。
 struct RevealMessageBody: View {
     let text: String
 
-    @State private var visible = false
+    private static let marker = "<!-- ¶ -->"
+
+    /// 优先按分段标记切；没有标记时退回整块。
+    private var segments: [String] {
+        let parts = text
+            .components(separatedBy: Self.marker)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        return parts.isEmpty ? [text] : parts
+    }
 
     var body: some View {
-        Markdown(text)
-            .markdownTheme(.gitHub)
-            .markdownTextStyle {
-                FontSize(15)
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(Array(segments.enumerated()), id: \.offset) { index, segment in
+                Markdown(segment)
+                    .markdownTheme(.gitHub)
+                    .markdownTextStyle {
+                        FontSize(15)
+                    }
+                    .textSelection(.enabled)
+                    .modifier(SegmentRevealModifier(delay: Double(index) * 0.1))
             }
-            .textSelection(.enabled)
+        }
+    }
+}
+
+/// 单段入场：下方 14pt → 淡入 → spring 回弹。
+private struct SegmentRevealModifier: ViewModifier {
+    let delay: Double
+    @State private var visible = false
+
+    func body(content: Content) -> some View {
+        content
             .opacity(visible ? 1 : 0)
-            .offset(y: visible ? 0 : 12)
+            .offset(y: visible ? 0 : 14)
             .onAppear {
-                withAnimation(.spring(response: 0.52, dampingFraction: 0.62)) {
+                withAnimation(
+                    .spring(response: 0.52, dampingFraction: 0.62)
+                    .delay(delay)
+                ) {
                     visible = true
                 }
             }
