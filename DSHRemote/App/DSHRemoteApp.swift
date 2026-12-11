@@ -2,7 +2,7 @@ import SwiftUI
 
 @main
 struct DSHRemoteApp: App {
-    @StateObject private var appModel = AppModel()
+    @StateObject private var appModel = AAAppModel()
 
     var body: some Scene {
         WindowGroup {
@@ -14,13 +14,13 @@ struct DSHRemoteApp: App {
 }
 
 struct RootView: View {
-    @EnvironmentObject private var appModel: AppModel
+    @EnvironmentObject private var appModel: AAAppModel
 
     var body: some View {
-        if appModel.isConfigured && appModel.hasSession {
-            SessionListView()
+        if appModel.loggedIn {
+            AASessionListView()
         } else {
-            PairingView()
+            AALoginView()
         }
     }
 }
