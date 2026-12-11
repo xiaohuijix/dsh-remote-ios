@@ -64,10 +64,13 @@ actor AAService {
     // MARK: - 运行时操作
 
     func sendMessage(sessionId: String, content: String) async throws -> AAMessageAck {
-        struct Body: Encodable { let content: String }
+        struct Body: Encodable {
+            let content: String
+            let clientMessageId: String
+        }
         return try await post(
             "/api/v2/sessions/\(escape(sessionId))/runtime/messages",
-            body: Body(content: content)
+            body: Body(content: content, clientMessageId: UUID().uuidString)
         )
     }
 

@@ -135,6 +135,12 @@ final class AAChatModel: ObservableObject {
         defer { sending = false }
         do {
             _ = try await service.sendMessage(sessionId: session.id, content: trimmed)
+        } catch let AAServiceError.http(code, body) {
+            if code == 409 {
+                errorMessage = "会话正在运行，等这一轮结束或先点「打断」再发"
+            } else {
+                errorMessage = "发送失败（HTTP \(code)）：\(body.prefix(160))"
+            }
         } catch {
             errorMessage = error.localizedDescription
         }
