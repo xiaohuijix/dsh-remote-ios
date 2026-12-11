@@ -220,15 +220,34 @@ struct ToolCallRow: View {
 // MARK: - 玻璃容器
 
 extension View {
-    /// iOS 26+ 用系统液态玻璃，低版本退回材质背景。
+    /// 液态玻璃观感：毛玻璃底 + 渐变高光描边 + 柔和投影。
+    /// 用自绘实现，避免依赖较新的 Xcode SDK。
     @ViewBuilder
     func liquidGlassCard(cornerRadius: CGFloat = 20) -> some View {
-        if #available(iOS 26.0, *) {
-            self
-                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: cornerRadius))
-        } else {
-            self
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: cornerRadius))
-        }
+        self
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: cornerRadius))
+            .overlay(
+                RoundedRectangle(cornerRadius: cornerRadius)
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [.white.opacity(0.45), .white.opacity(0.06), .white.opacity(0.18)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 1
+                    )
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: cornerRadius)
+                    .fill(
+                        LinearGradient(
+                            colors: [.white.opacity(0.12), .clear, .white.opacity(0.04)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                    .allowsHitTesting(false)
+            )
+            .shadow(color: .black.opacity(0.10), radius: 14, y: 6)
     }
 }
