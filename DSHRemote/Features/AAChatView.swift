@@ -4,6 +4,7 @@ import SwiftUI
 struct AAChatView: View {
     @StateObject private var model: AAChatModel
     @State private var draft = ""
+    @State private var attachments: [AAChatAttachment] = []
 
     init(session: AASession) {
         _model = StateObject(wrappedValue: AAChatModel(session: session))
@@ -12,8 +13,9 @@ struct AAChatView: View {
     var body: some View {
         VStack(spacing: 0) {
             messages
-            composer
+            composerArea
         }
+        .background(Color(.systemBackground))
         .navigationTitle(model.session.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -31,6 +33,8 @@ struct AAChatView: View {
         .onDisappear { model.stop() }
     }
 
+    // MARK: - 消息列表
+
     private var messages: some View {
         ScrollViewReader { proxy in
             ScrollView {
@@ -43,6 +47,7 @@ struct AAChatView: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 18)
             }
+            .scrollDismissesKeyboard(.interactively)
             .onChange(of: model.items.count) { _, _ in
                 if let last = model.items.last {
                     withAnimation(.easeOut(duration: 0.25)) {
@@ -57,6 +62,78 @@ struct AAChatView: View {
             }
         }
     }
+
+    // MARK: - 输入区
+
+    private var composerArea: some View {
+        VStack(spacing: 0) {
+            if !model.takeover {
+                takeoverBanner
+            }
+            if let error = model.errorMessage {
+                Text(error)
+                    .font(.caption2)
+                    .foregroundStyle(.red)
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 6)
+            }
+
+            AAChatComposer(
+                draft: $draft,
+                attachments: $attachments,
+                contextUsage: contextUsage,
+                isSending: model.sending,
+                canSend: model.takeover && !model.sending,
+                onSend: send
+            )
+            .padding(.horizontal, 12)
+            .padding(.bottom, 8)
+        }
+        .background(alignment: .bottom) {
+            Rectangle()
+                .fill(.clear)
+                .frame(height: 1)
+        }
+    }
+
+    private var takeoverBanner: some View {
+        HStack {
+            Image(systemName: "eye")
+            Text("只读模式")
+            Spacer()
+            Button("开启接管") {
+                Task { await model.enableTakeover() }
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 20)
+        .padding(.bottom, 8)
+    }
+
+    /// 上下文占用：用会话序号粗略估计（AA Web 同款思路）。
+    private var contextUsage: AAChatContextUsage? {
+        guard let seq = model.session.updatedSeq, seq > 0 else { return nil }
+        // DSH 单轮平均约 4k 量级；按 200k 窗口估算占比
+        let estimatedTokens = Double(seq) * 8
+        let ratio = min(estimatedTokens / 200_000, 1)
+        let label = String(format: "%.0f%% · %.0fk", ratio * 100, estimatedTokens / 1000)
+        return AAChatContextUsage(ratio: ratio, label: label)
+    }
+
+    // MARK: - 发送
+
+    private func send() {
+        let text = draft
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        draft = ""
+        attachments = []
+        Task { await model.send(text) }
+    }
+
+    // MARK: - 行渲染
 
     @ViewBuilder
     private func row(for item: AATimelineItem) -> some View {
@@ -95,65 +172,15 @@ struct AAChatView: View {
                 .padding(.vertical, 11)
                 .background(
                     Color.accentColor.opacity(0.9),
-                    in: RoundedRectangle(cornerRadius: 18)
+                    in: RoundedRectangle(cornerRadius: 18, style: .continuous)
                 )
                 .foregroundStyle(.white)
         }
     }
 
     private func assistantBubble(_ item: AATimelineItem) -> some View {
-        // 助手消息不加气泡背景，直接铺在对话流里
         RevealMessageBody(text: item.displayText)
             .padding(.vertical, 2)
             .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var composer: some View {
-        VStack(spacing: 8) {
-            if !model.takeover {
-                HStack {
-                    Image(systemName: "eye")
-                    Text("只读模式")
-                    Spacer()
-                    Button("开启接管") {
-                        Task { await model.enableTakeover() }
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                }
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 16)
-            }
-
-            if let error = model.errorMessage {
-                Text(error)
-                    .font(.caption2)
-                    .foregroundStyle(.red)
-                    .padding(.horizontal, 16)
-            }
-
-            HStack(spacing: 10) {
-                TextField(model.takeover ? "发消息…" : "开启接管后可发送消息", text: $draft, axis: .vertical)
-                    .lineLimit(1...5)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18))
-                    .disabled(!model.takeover)
-
-                Button {
-                    let text = draft
-                    draft = ""
-                    Task { await model.send(text) }
-                } label: {
-                    Image(systemName: model.sending ? "hourglass" : "arrow.up.circle.fill")
-                        .font(.system(size: 30))
-                }
-                .disabled(!model.takeover || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.sending)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-        }
-        .liquidGlassCard(cornerRadius: 22)
     }
 }
