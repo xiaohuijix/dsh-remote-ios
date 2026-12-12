@@ -83,10 +83,14 @@ struct AAChatView: View {
             AAChatComposer(
                 draft: $draft,
                 attachments: $attachments,
-                contextUsage: contextUsage,
+                modelLabel: "DeepSeek V4.1 Flash",
+                effortLabel: "Max",
+                permissionLabel: model.takeover ? "完全权限" : "只读",
+                tokenCount: estimatedTokens,
                 isSending: model.sending,
                 canSend: model.takeover && !model.sending,
-                onSend: send
+                onSend: send,
+                onPickPhoto: {}
             )
             .padding(.horizontal, 12)
             .padding(.bottom, 8)
@@ -115,14 +119,10 @@ struct AAChatView: View {
         .padding(.bottom, 8)
     }
 
-    /// 上下文占用：用会话序号粗略估计（AA Web 同款思路）。
-    private var contextUsage: AAChatContextUsage? {
-        guard let seq = model.session.updatedSeq, seq > 0 else { return nil }
-        // DSH 单轮平均约 4k 量级；按 200k 窗口估算占比
-        let estimatedTokens = Double(seq) * 8
-        let ratio = min(estimatedTokens / 200_000, 1)
-        let label = String(format: "%.0f%% · %.0fk", ratio * 100, estimatedTokens / 1000)
-        return AAChatContextUsage(ratio: ratio, label: label)
+    /// 粗略估计这条会话消耗的 token：按可见文本字符数折算。
+    private var estimatedTokens: Int {
+        let chars = model.items.reduce(0) { $0 + $1.displayText.count }
+        return max(chars / 3, model.items.count * 60)
     }
 
     // MARK: - 发送
