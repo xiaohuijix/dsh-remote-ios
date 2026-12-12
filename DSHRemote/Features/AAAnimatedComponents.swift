@@ -51,6 +51,7 @@ struct RevealMessageBody: View {
                 Markdown(segment)
                     .markdownTheme(.gitHub)
                     .markdownTextStyle {
+                        FontFamily(.custom("Anthropic Serif Web Text"))
                         FontSize(15)
                     }
                     .textSelection(.enabled)

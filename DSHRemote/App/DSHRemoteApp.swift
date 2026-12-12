@@ -9,6 +9,7 @@ struct DSHRemoteApp: App {
             RootView()
                 .environmentObject(appModel)
                 .preferredColorScheme(nil)
+                .environment(\.font, .custom("Anthropic Serif Web Text", size: 17))
         }
     }
 }
