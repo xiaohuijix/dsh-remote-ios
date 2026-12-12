@@ -241,34 +241,27 @@ struct ToolCallRow: View {
 // MARK: - 玻璃容器
 
 extension View {
-    /// 液态玻璃观感：毛玻璃底 + 渐变高光描边 + 柔和投影。
-    /// 用自绘实现，兼容 CI 上较旧的 Xcode SDK。
+    /// iOS 26+ 使用系统液态玻璃；旧系统退回自绘毛玻璃。
     @ViewBuilder
     func liquidGlassCard(cornerRadius: CGFloat = 20) -> some View {
-        self
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .strokeBorder(
-                        LinearGradient(
-                            colors: [.white.opacity(0.45), .white.opacity(0.06), .white.opacity(0.18)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: 1
-                    )
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [.white.opacity(0.12), .clear, .white.opacity(0.04)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
+        if #available(iOS 26.0, *) {
+            self
+                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        } else {
+            self
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: [.white.opacity(0.45), .white.opacity(0.06), .white.opacity(0.18)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            lineWidth: 1
                         )
-                    )
-                    .allowsHitTesting(false)
-            )
-            .shadow(color: .black.opacity(0.10), radius: 14, y: 6)
+                )
+                .shadow(color: .black.opacity(0.10), radius: 14, y: 6)
+        }
     }
 }
