@@ -1,4 +1,5 @@
 import Foundation
+import Combine
 
 enum AAMotionGroup: String, CaseIterable, Identifiable {
     case composer = "输入框", send = "发送", reply = "回复", thinking = "思考"
@@ -6,8 +7,8 @@ enum AAMotionGroup: String, CaseIterable, Identifiable {
     var fields: [AAMotionField] {
         switch self {
         case .composer: return [.open, .close, .sendButton]
-        case .send: return [.firstFlight, .followFlight, .history]
-        case .reply: return [.lineDuration, .lineGap, .paragraphGap, .tableDuration]
+        case .send: return [.firstRise, .firstReturn, .followRise, .followReturn, .history]
+        case .reply: return [.lineRise, .lineReturn, .lineGap, .paragraphGap, .replyScroll, .tableDuration]
         case .thinking: return [.shimmer, .disclosure, .status]
         }
     }
@@ -16,8 +17,8 @@ enum AAMotionGroup: String, CaseIterable, Identifiable {
 /// Base times use integer milliseconds. The multiplier is applied once, both
 /// for the SwiftUI controls and for the WebKit animation timeline.
 enum AAMotionField: String, CaseIterable, Identifiable {
-    case speed, open, close, sendButton, firstFlight, followFlight, history
-    case lineDuration, lineGap, paragraphGap, tableDuration, shimmer, disclosure, status
+    case speed, open, close, sendButton, firstRise, firstReturn, followRise, followReturn, history
+    case lineRise, lineReturn, lineGap, paragraphGap, replyScroll, tableDuration, shimmer, disclosure, status
     var id: String { rawValue }
 
     var spec: (title: String, baseline: Int, range: ClosedRange<Int>, step: Int) {
@@ -26,10 +27,14 @@ enum AAMotionField: String, CaseIterable, Identifiable {
         case .open: return ("展开", 380, 120...1500, 10)
         case .close: return ("收起", 320, 120...1500, 10)
         case .sendButton: return ("发送键变色", 160, 50...900, 10)
-        case .firstFlight: return ("首条气泡上滑与回弹", 502, 150...2000, 2)
-        case .followFlight: return ("追问气泡上滑与回弹", 558, 150...2000, 2)
+        case .firstRise: return ("首条气泡上滑", 276, 60...1800, 1)
+        case .firstReturn: return ("首条气泡回弹", 226, 30...1500, 1)
+        case .followRise: return ("追问气泡上滑", 307, 60...1800, 1)
+        case .followReturn: return ("追问气泡回弹", 251, 30...1500, 1)
         case .history: return ("历史消息上移", 360, 100...1800, 10)
-        case .lineDuration: return ("单行淡入与回弹", 320, 80...1600, 10)
+        case .lineRise: return ("单行淡入与上移", 162, 40...1500, 1)
+        case .lineReturn: return ("文字回弹", 158, 30...1500, 1)
+        case .replyScroll: return ("回复跟随滚动", 390, 100...1500, 10)
         case .lineGap: return ("行间错开", 10, 0...300, 1)
         case .paragraphGap: return ("段落停顿", 50, 0...1500, 5)
         case .tableDuration: return ("表格淡入", 265, 60...1600, 5)
@@ -42,9 +47,10 @@ enum AAMotionField: String, CaseIterable, Identifiable {
     var preview: String {
         switch self {
         case .open, .close, .sendButton: return "composer"
-        case .firstFlight: return "first"
-        case .followFlight, .history: return "follow"
-        case .lineDuration, .lineGap: return "reply"
+        case .firstRise, .firstReturn: return "first"
+        case .followRise, .followReturn, .history: return "follow"
+        case .lineRise, .lineReturn, .lineGap: return "reply"
+        case .replyScroll: return "scroll"
         case .paragraphGap: return "paragraph"
         case .tableDuration: return "table"
         case .shimmer, .disclosure, .status: return "thinking"
@@ -54,15 +60,38 @@ enum AAMotionField: String, CaseIterable, Identifiable {
 }
 
 struct AAMotionProfile: Equatable {
-    private static let key = "chat.motion.v1"
+    private static let key = "chat.motion.v2"
     private var values: [String:Int] = [:]
 
     init() {}
 
-    init(defaults: UserDefaults) {
-        guard let stored = defaults.dictionary(forKey: Self.key) else { return }
+    init(defaults: UserDefaults, backup: URL? = nil) {
+        // LiveContainer and re-signed apps can have different preference domains.
+        // Keep a second copy within this app's own data container.
+        if let backup, let data = try? Data(contentsOf: backup),
+           let saved = try? JSONDecoder().decode([String: Int].self, from: data) {
+            load(saved)
+        } else if let saved = defaults.dictionary(forKey: Self.key) as? [String: Int] {
+            load(saved)
+        } else if let legacy = defaults.dictionary(forKey: "chat.motion.v1") as? [String: Int] {
+            load(legacy)
+            // Preserve each old total and split it at the original turning point.
+            let phases: [(String, AAMotionField, AAMotionField, Double)] = [
+                ("firstFlight", .firstRise, .firstReturn, 1.0/1.82),
+                ("followFlight", .followRise, .followReturn, 1.0/1.82),
+                ("lineDuration", .lineRise, .lineReturn, 0.505)
+            ]
+            for (name, up, back, split) in phases {
+                guard let total = legacy[name], (1...2000).contains(total) else { continue }
+                self[up] = Int((Double(total) * split).rounded())
+                self[back] = total - self[up]
+            }
+        }
+    }
+
+    private mutating func load(_ stored: [String: Int]) {
         for field in AAMotionField.allCases {
-            if let value = stored[field.rawValue] as? Int { self[field] = value }
+            if let value = stored[field.rawValue] { self[field] = value }
         }
     }
 
@@ -80,8 +109,17 @@ struct AAMotionProfile: Equatable {
         for field in group.fields { self[field] = field.spec.baseline }
     }
 
-    func save(to defaults: UserDefaults = .standard) {
+    func save(to defaults: UserDefaults = .standard, backup: URL? = nil) {
         defaults.set(values, forKey: Self.key)
+        guard let backup else { return }
+        do {
+            try FileManager.default.createDirectory(at: backup.deletingLastPathComponent(),
+                                                    withIntermediateDirectories: true)
+            try JSONEncoder().encode(values).write(to: backup, options: .atomic)
+        } catch {
+            // Prefer the newly persisted defaults over an obsolete mirror.
+            try? FileManager.default.removeItem(at: backup)
+        }
     }
 
     var speed: Double { Double(self[.speed]) / 100 }
@@ -99,11 +137,38 @@ struct AAMotionProfile: Equatable {
 
     /// A reproducible preset, never including the current session or its content.
     var parameterText: String {
-        var lines = ["DSH Remote 0.8.3 · 动效参数", "整体速度 \(speedText)", "基础时长（毫秒，未除以整体速度）"]
+        var lines = ["DSH Remote 0.8.4 · 动效参数", "整体速度 \(speedText)", "基础时长（毫秒，未除以整体速度）"]
         for group in AAMotionGroup.allCases {
             let entries = group.fields.map { "\($0.spec.title) \(self[$0])" }
             lines.append("【\(group.rawValue)】" + entries.joined(separator: "，"))
         }
         return lines.joined(separator: "\n")
+    }
+}
+
+/// One writer for the chat and device sheets. Changes persist before a
+/// preview starts, even when the sheet is swiped away during a slider drag.
+@MainActor
+final class AAMotionPreferences: ObservableObject {
+    static let shared = AAMotionPreferences(defaults: .standard,
+        backup: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
+            .first?.appendingPathComponent("DSHRemote/animation-v2.json"))
+
+    private let defaults: UserDefaults
+    private let backup: URL?
+    @Published var profile: AAMotionProfile {
+        didSet {
+            if profile != oldValue { profile.save(to: defaults, backup: backup) }
+        }
+    }
+
+    init(defaults: UserDefaults, backup: URL?) {
+        self.defaults = defaults
+        self.backup = backup
+        let initial = AAMotionProfile(defaults: defaults, backup: backup)
+        profile = initial
+        if let backup, !FileManager.default.fileExists(atPath: backup.path) {
+            initial.save(to: defaults, backup: backup)
+        }
     }
 }

@@ -7,11 +7,15 @@ struct AAMotionSettings: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
     @Environment(\.verticalSizeClass) private var verticalSize
-    @State private var profile = AAMotionProfile(defaults: .standard)
+    @ObservedObject private var preferences = AAMotionPreferences.shared
+    private var profile: AAMotionProfile {
+        get { preferences.profile }
+        nonmutating set { preferences.profile = newValue }
+    }
     @State private var group = AAMotionGroup.reply
-    @State private var field = AAMotionField.lineDuration
-    @State private var playing = PreviewRequest(profile: AAMotionProfile(defaults: .standard),
-                                                field: .lineDuration, replay: 0)
+    @State private var field = AAMotionField.lineRise
+    @State private var playing = PreviewRequest(profile: AAMotionPreferences.shared.profile,
+                                                field: .lineRise, replay: 0)
     @State private var replay = 0
     @State private var revision = 0
     @State private var copied = false
@@ -72,10 +76,7 @@ struct AAMotionSettings: View {
             }
         }
         .onChange(of: group) { _, choice in field = choice.fields[0] }
-        .onChange(of: profile) { _, updated in
-            updated.save()
-            copied = false
-        }
+        .onChange(of: profile) { _, _ in copied = false }
         .task(id: request) {
             guard request != playing else { return }
             do {
@@ -135,8 +136,10 @@ struct AAMotionSettings: View {
                         Label("系统已开启「减弱动态效果」，部分动画会跳过。", systemImage: "figure.walk.motion")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
-                    if group == .reply {
-                        Text("段落停顿是额外等待时间。设成 0 ms，下一段会按行间隔接着出现。")
+                    if group == .send || group == .reply {
+                        Text(group == .reply
+                             ? "文字回弹只调落回原位的速度。段落停顿设为 0 ms 时，按行间隔连续出现。"
+                             : "上滑和回弹可以分开调。回弹毫秒数越大，落回原位越慢。")
                             .font(.footnote).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }

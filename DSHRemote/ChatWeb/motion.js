@@ -1,10 +1,11 @@
 'use strict';
 // All times are on the document animation timeline (ms). No JS frame loop.
 window.ChatMotion = (() => {
-  // Native sends effective milliseconds. Fallbacks match the original 0.8.1 timing.
+  // Native sends effective milliseconds. Each phase has an independent clock.
   const base=Object.freeze({
-    firstFlight:502,followFlight:558,history:360,lineGap:10,paragraphGap:50,
-    lineDuration:320,tableDuration:265,shimmer:2100,disclosure:245,status:220
+    firstRise:276, firstReturn:226, followRise:307, followReturn:251,
+    history:360, lineGap:10, paragraphGap:50, lineRise:162, lineReturn:158,
+    replyScroll:390, tableDuration:265, shimmer:2100, disclosure:245, status:220
   });
   const times={...base};
   function configure(values) {
@@ -36,32 +37,26 @@ window.ChatMotion = (() => {
     const rect = bubble.getBoundingClientRect();
     const x = (origin?.x || 50) - rect.left - 14;
     const y = Math.max(18, (origin?.y || innerHeight + 15) - rect.top - Math.min(22,rect.height/2));
-    const peak = initial ? 285 : 319;
-    // Scale the playback clock only. Preserve the shape and overshoot at every speed.
-    const duration = peak * 1.82;
-    const playback = initial ? times.firstFlight : times.followFlight;
-    // Cap the actual displacement too: a taller screen shouldn't make the
-    // bubble bounce harder. At phone scale the recordings peak around 5–7 pt.
-    const amount = Math.min(initial ? .019 : .015, (initial ? 6.4 : 5.2) / y);
-    const frames = [];
-    // Sample once, then let WebKit compose the motion. Horizontal motion
-    // settles before the vertical spring so the bubble curves into its lane.
-    for (let i = 0; i <= 72; ++i) {
-      const p = i / 72, t = duration * p;
-      const yLeft = residual(t,peak,amount,duration);
-      const q = t / (initial ? 37 : 43);
-      const xLeft = i === 72 ? 0 : (1 + q) * Math.exp(-q);
-      const opacity = 1 - Math.pow(Math.max(0, 1 - t / 95), 2);
-      frames.push({
-        transform: 'translate3d(' + x * xLeft + 'px,' + y * yLeft + 'px,0) scale(' + (1 - .055 * xLeft) + ')',
-        opacity, offset:p
-      });
-    }
-    bubble.animate(frames,{duration:playback,easing:'linear',id:'outgoing'});
+    const up=initial ? times.firstRise : times.followRise;
+    const back=initial ? times.firstReturn : times.followReturn;
+    const amount=Math.min(initial ? .019 : .015,(initial ? 6.4 : 5.2)/y);
+    // Move up first. The lateral component trails the rise so the arc bows
+    // above the straight path, then comes to rest directly over its target.
+    const frames=phases(up,back,48,24,(u,returning)=>{
+      const offsetY=returning ? residual(1+u,1,amount,2) : residual(u,1,amount,2);
+      const progress=returning ? 1 : (1-offsetY)/(1+amount);
+      const left=(1-progress)*(1+.48*progress);
+      const opacity=returning ? 1 : 1-Math.max(0,1-u/.32)**2;
+      return {
+        transform:'translate3d('+x*left+'px,'+y*offsetY+'px,0) scale('+(1-.045*left)+')',
+        opacity
+      };
+    });
+    bubble.animate(frames,{duration:up+back,easing:'linear',id:'outgoing'});
     if (delta > 0) {
       const slide = [{transform:'translate3d(0,'+delta+'px,0)'},{transform:'translate3d(0,0,0)'}];
       for (const item of history) item.animate(slide,{
-        duration:times.history,easing:'cubic-bezier(.2,.02,.19,1)',id:'history'
+        duration:times.history,easing:'cubic-bezier(.18,.76,.26,1)',id:'history'
       });
     }
   }
@@ -78,6 +73,7 @@ window.ChatMotion = (() => {
         line = {middle,fragments:[]};
         lines.push(line);
       }
+      line.bottom=Math.max(line.bottom??-Infinity,box.bottom);
       line.fragments.push({node,start,end});
     }
     function text(node) {
@@ -119,18 +115,34 @@ window.ChatMotion = (() => {
     return lines;
   }
 
-  function riseFrames(inline) {
-    return Array.from({length:33},(_,i) => {
-      const p = i/32;
-      const y = 13.5 * residual(p,.505,.108,1);
-      // Contrast settles just before position. Keep a soft tail instead of a
-      // binary wipe or a hard stop at the first turning point.
-      const alpha = 1 - (1+7*p)*Math.exp(-7*p);
-      return {offset:p,opacity:alpha/(1-8*Math.exp(-7)),
-        ...(inline ? {top:y+'px'} : {transform:'translate3d(0,'+y+'px,0)'})};
-    });
+  // Sample the peak exactly even if one of the clocks is much shorter.
+  function phases(up,back,n,m,frame) {
+    const frames=[];
+    for(let i=0;i<=n+m;i++){
+      const returning=i>n;
+      const u=returning ? (i-n)/m : i/n;
+      const offset=returning ? (up+back*u)/(up+back) : up*u/(up+back);
+      frames.push({...frame(u,returning),offset});
+    }
+    return frames;
   }
-  const rise = riseFrames(false), inlineRise = riseFrames(true);
+
+  let cachedRise;
+  function riseFrames() {
+    const up=times.lineRise, back=times.lineReturn;
+    if (cachedRise?.up===up && cachedRise.back===back) return cachedRise;
+    function make(inline) {
+      return phases(up,back,20,14,(u,returning)=>{
+        const y=13.5*residual(returning ? 1+u : u,1,.108,2);
+        // The fade and the left-to-right stagger have no dependence on the
+        // return speed. A long return never leaves a line half transparent.
+        const opacity=returning ? 1 : (1-(1+5*u)*Math.exp(-5*u))/(1-6*Math.exp(-5));
+        return {opacity,...(inline ? {top:y+'px'} : {transform:'translate3d(0,'+y+'px,0)'})};
+      });
+    }
+    cachedRise={up,back,rise:make(false),inlineRise:make(true)};
+    return cachedRise;
+  }
   const fade = [{opacity:0},{opacity:1}];
 
   function play(target, start, frames, duration, id, delay=0) {
@@ -171,7 +183,8 @@ window.ChatMotion = (() => {
   function reveal(part, start, previous) {
     const atomic = part.matches(':has(> .table),:has(> pre),:has(> hr)');
     const table = part.firstElementChild?.classList.contains('table');
-    const duration = table ? times.tableDuration : times.lineDuration;
+    const {rise,inlineRise}=riseFrames();
+    const duration = table ? times.tableDuration : times.lineRise+times.lineReturn;
     const lines = atomic ? [] : linesOf(part);
     const time = now();
     const starts = [];
@@ -180,6 +193,12 @@ window.ChatMotion = (() => {
       starts.push(old ?? Math.max(start, (starts[n-1] ?? -Infinity) + times.lineGap));
     }
     part.lineStarts = starts;
+    // Measure once before inserting animated spans. The scroll target only
+    // includes lines that have begun appearing, not the whole future answer.
+    if (lines.length>1 && starts.at(-1)>time) {
+      const last=lines.at(-1).bottom;
+      part.revealTail=lines.map(line=>Math.max(0,last-line.bottom));
+    }
     // Paragraph pause is extra silence on the normal line cadence.
     // Never block the next paragraph on the spring's settling tail.
     part.nextAt = starts.at(-1) + (atomic ? duration : times.lineGap);
@@ -191,11 +210,11 @@ window.ChatMotion = (() => {
     // Inline positioning preserves shaping, selectable text and live links. Reverse
     // traversal keeps each remaining text range valid as the tail is split off.
     for (let i=lines.length-1; i>=0; --i) {
-      if (starts[i]+duration*1.09<=time) continue;
+      if (starts[i]+duration+times.lineRise*.18<=time) continue;
       // A short phase difference across a visual line is enough to be seen.
       // Bound active spans for pasted long replies and preserve existing layout.
       const units=runs(lines[i],Math.max(1,Math.min(24,Math.floor(180/lines.length))));
-      const phase=duration*Math.min(.09,.008*(units.length-1))/Math.max(1,units.length-1);
+      const phase=times.lineRise*Math.min(.18,.016*(units.length-1))/Math.max(1,units.length-1);
       for (let j=units.length-1; j>=0; --j) {
         const {node,start,end}=units[j];
         let target=node;
@@ -232,7 +251,7 @@ window.ChatMotion = (() => {
           article.timer=0;
           if (!article.isConnected) return;
           drain(article,layout);
-          layout();
+          layout(true);
         },wait-32);
         return;
       }

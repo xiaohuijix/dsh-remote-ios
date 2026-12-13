@@ -75,6 +75,7 @@ final class AAChatModel: ObservableObject {
     @Published private(set) var lastSendID: String?
     private var snapshotVersion = 0
     private var latestEvent = -1
+    private var lastStatusSeq = -1
     private var refreshTask: Task<Void, Never>?
     @Published var loading = false
     @Published var errorMessage: String?
@@ -121,8 +122,7 @@ final class AAChatModel: ObservableObject {
                 scheduleRefresh()
                 return
             }
-            session = snapshot.session
-            takeover = snapshot.session.takeover
+            applyStatus(snapshot)
             if let state = snapshot.state { runtime.apply(state) }
             runtime.catalog(snapshot.catalogs?["model"])
             if let config = snapshot.effectiveCapabilities?["capabilities"]?.arrayValue?.first(where: {
@@ -140,6 +140,30 @@ final class AAChatModel: ObservableObject {
         } catch {
             if version == snapshotVersion && !Task.isCancelled { errorMessage = error.localizedDescription }
         }
+    }
+
+    private func applyStatus(_ snapshot: AASnapshot) {
+        let item = snapshot.session
+        let state = snapshot.state
+        let sessionSeq = item.updatedSeq ?? -1
+        let runtimeSeq = state?.updatedSeq ?? -1
+        let useState = runtimeSeq >= sessionSeq && state?.status != nil
+        let latest = useState ? runtimeSeq : sessionSeq
+        if sessionSeq >= (session.updatedSeq ?? -1) { takeover = item.takeover }
+        guard latest >= lastStatusSeq else { return }
+        lastStatusSeq = latest
+        session = AASession(id: item.id, title: item.title, status: useState ? (state?.status ?? item.status) : item.status,
+                            takeover: item.takeover, connectorId: item.connectorId, runtime: item.runtime,
+                            lastActivityAt: item.lastActivityAt, updatedSeq: item.updatedSeq, unread: item.unread)
+    }
+
+    func recheckSendStatus() async {
+        let version = snapshotVersion
+        let originalTakeover = takeover
+        guard let snapshot = try? await service.snapshot(sessionId: session.id),
+              !Task.isCancelled, version == snapshotVersion, snapshot.session.id == session.id,
+              originalTakeover == takeover else { return }
+        applyStatus(snapshot)
     }
 
     /// Refresh both sources of usage without replacing the open
@@ -321,17 +345,22 @@ final class AAChatModel: ObservableObject {
             }
         case "session.meta.updated":
             if let value = event.payload?["session"],
-               let updated = try? value.decode(AASession.self) {
-                session = updated
+               let updated = try? value.decode(AASession.self), updated.id == session.id,
+               (updated.updatedSeq ?? event.sequence ?? -1) >= (session.updatedSeq ?? -1) {
                 takeover = updated.takeover
+                guard (updated.updatedSeq ?? event.sequence ?? -1) >= lastStatusSeq else { return }
+                lastStatusSeq = updated.updatedSeq ?? event.sequence ?? lastStatusSeq
+                session = updated
             }
         case "runtime.state.updated", "session.state.updated":
             if let state = event.runtimeState, state.sessionId == nil || state.sessionId == session.id {
                 runtime.apply(state)
+                guard state.status != nil, (state.updatedSeq ?? event.sequence ?? -1) >= lastStatusSeq else { return }
+                lastStatusSeq = state.updatedSeq ?? event.sequence ?? lastStatusSeq
                 session = AASession(
                     id: session.id, title: session.title,
                     status: state.status ?? session.status,
-                    takeover: session.takeover, connectorId: session.connectorId,
+                    takeover: takeover, connectorId: session.connectorId,
                     runtime: session.runtime, lastActivityAt: session.lastActivityAt,
                     updatedSeq: session.updatedSeq, unread: session.unread
                 )

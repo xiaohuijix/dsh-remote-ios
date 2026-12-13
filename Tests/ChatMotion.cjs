@@ -153,7 +153,7 @@ async function checkEdges(page) {
 async function checkTuning(page) {
   await page.setViewportSize({width:358,height:182});
   await page.emulateMedia({reducedMotion:'no-preference'});
-  const times={firstFlight:800,followFlight:1040,history:580,lineDuration:500,
+  const times={firstRise:540,firstReturn:260,followRise:660,followReturn:380,history:580,lineRise:240,lineReturn:260,
     lineGap:45,paragraphGap:170,tableDuration:680,shimmer:3100,disclosure:370,status:410};
   const sample=async (scene,overrides={})=>page.evaluate(([name,values])=>{
     window.previewChat(name,values);
@@ -166,10 +166,39 @@ async function checkTuning(page) {
   },[scene,{...times,...overrides}]);
   const first=await sample('first');
   assert.equal(first.outgoing,800);
+  const inspect=async selector=>page.locator(selector).first().evaluate(el=>{
+    const a=el.getAnimations()[0], duration=a.effect.getTiming().duration;
+    const pts=a.effect.getKeyframes().map(f=>{
+      const m=f.transform ? new DOMMatrix(f.transform) : null;
+      return {t:Math.round(f.offset*duration+1e-4),x:m?.m41,y:m?.m42??parseFloat(f.top),alpha:+f.opacity};
+    });
+    const peak=pts.findIndex(p=>p.y===Math.min(...pts.map(q=>q.y)));
+    return {pts:pts.slice(0,peak+1),back:duration-pts[peak].t,at:pts[peak].t,
+      settled:pts.at(-1).y===0 && pts.slice(peak).every((p,i)=>p.y>=pts[peak+Math.max(i-1,0)].y)};
+  });
+  const arc=await inspect('.bubble');
+  assert.ok(arc.at===540 && arc.back===260 && arc.settled);
+  const mid=arc.pts.find(p=>p.y<arc.pts[0].y*.55);
+  const progressX=1-mid.x/arc.pts[0].x, progressY=1-mid.y/arc.pts[0].y;
+  assert.ok(progressY>progressX+.05 && progressX>0,JSON.stringify({progressX,progressY}));
+  await sample('first',{firstReturn:970});
+  const longer=await inspect('.bubble');
+  assert.deepEqual(longer.pts,arc.pts);
+  assert.equal(longer.back,970);
   const follow=await sample('follow');
   assert.equal(follow.outgoing,1040);
   assert.equal(follow.history,580);
+  const chase=await inspect('.bubble');
+  assert.ok(chase.at===660 && chase.back===380 && chase.settled);
+  await sample('follow',{followReturn:150});
+  const faster=await inspect('.bubble');
+  assert.deepEqual(faster.pts,chase.pts);
+  assert.equal(faster.back,150);
+  await sample('reply',{lineReturn:800});
+  const letters=await inspect('.lineRun');
+  assert.ok(letters.at===240 && letters.back===800 && letters.settled);
   const reply=await sample('reply');
+  assert.deepEqual((await inspect('.lineRun')).pts,letters.pts);
   assert.equal(reply['line-0'],500);
   assert.equal(reply.starts[1]-reply.starts[0],45);
   await page.waitForFunction(()=>document.querySelector('.piece:last-child')?.lineStarts);
@@ -205,11 +234,68 @@ async function checkTuning(page) {
             link:document.querySelector('a')?.textContent,katex:!!document.querySelector('.katex')};
   });
   assert.deepEqual(result,{emoji:true,combining:true,link:'我去散步',katex:true});
-  await sample('first',{firstFlight:1700});
+  await sample('first',{firstRise:1400,firstReturn:300});
   await page.waitForTimeout(600);
   assert.equal(await page.locator('.piece').count(),0);
   assert.equal(await page.locator('.bubble').count(),1);
-  console.log('PASS motion tuning and isolated replay',JSON.stringify(times));
+  console.log('PASS separate return clocks, upward arc, isolated replay',JSON.stringify({progressX,progressY}));
+}
+
+async function checkScroll(page) {
+  await page.setViewportSize({width:358,height:182});
+  const series=await page.evaluate(async()=>{
+    const options={replyScroll:540,lineGap:0};
+    window.previewChat('scroll',options);
+    const end=()=>document.documentElement.scrollHeight-innerHeight;
+    const y=scrollY, d=end()-y;
+    const wait=ms=>new Promise(r=>setTimeout(r,ms));
+    const at=[];
+    for(const ms of [105,135,130,250]) {await wait(ms);at.push((scrollY-y)/d)}
+    return {y,d,at,remaining:end()-scrollY};
+  });
+  assert.ok(series.d>30 && series.at[0]>.08 && series.at[0]<.91,JSON.stringify(series));
+  assert.ok(series.at[1]>.65 && series.at[1]<1 && series.at[1]>series.at[0],JSON.stringify(series));
+  assert.ok(series.at[2]-series.at[1]<series.at[0] && Math.abs(series.remaining)<=1,JSON.stringify(series));
+  const manual=await page.evaluate(async()=>{
+    const wait=ms=>new Promise(r=>setTimeout(r,ms));
+    window.previewChat('scroll',{replyScroll:900,lineGap:150});
+    await wait(85);
+    const pending=document.documentElement.scrollHeight-innerHeight-scrollY;
+    document.dispatchEvent(new Event('touchmove'));
+    scrollTo(0,0);
+    await wait(400);
+    const y=scrollY;
+    document.querySelector('#bottom').click();
+    await wait(1050);
+    return {pending,y,remaining:document.documentElement.scrollHeight-innerHeight-scrollY};
+  });
+  assert.ok(manual.pending>36 && manual.y===0 && Math.abs(manual.remaining)<1,JSON.stringify(manual));
+  const long=await page.evaluate(async()=>{
+    const wait=ms=>new Promise(r=>setTimeout(r,ms));
+    window.previewChat('first',{firstRise:60,firstReturn:40});
+    const frame=(n)=>window.renderChat({font:15,detail:false,sent:'',running:false,
+      changes:[{id:'streaming',kind:'assistant',text:Array(n).fill('先看到这一行，再接着往下读。').join('\n')}],
+      order:['streaming'],timings:{replyScroll:360,lineGap:52}});
+    frame(16);
+    const before=scrollY;
+    await wait(210);
+    const early=scrollY;
+    await wait(280);
+    const mid=scrollY;
+    frame(19);
+    const after=scrollY;
+    await wait(1150);
+    return {before,early,mid,after,end:scrollY,remaining:document.documentElement.scrollHeight-innerHeight-scrollY};
+  });
+  assert.ok(long.before===0 && long.early<15 && long.mid>0 && long.after===long.mid &&
+    long.end>long.mid+80 && Math.abs(long.remaining)<1,JSON.stringify(long));
+  await page.emulateMedia({reducedMotion:'reduce'});
+  const distance=await page.evaluate(()=>{
+    window.previewChat('scroll',{replyScroll:900});
+    return document.documentElement.scrollHeight-innerHeight-scrollY;
+  });
+  assert.ok(Math.abs(distance)<1);
+  console.log('PASS smooth follow, interrupted follow, staggered tall paragraph and reduced motion',JSON.stringify({series,manual,long}));
 }
 
 (async()=>{
@@ -227,7 +313,7 @@ async function checkTuning(page) {
       const page=await browser.newPage({viewport:{width,height:425},locale:'zh-CN',reducedMotion:'no-preference'});
       await page.goto(pathToFileURL(join(folder,'ChatWeb','index.html')).href);
       await check(page,width);
-      if (width===393) { await checkEdges(page); await checkTuning(page); }
+      if (width===393) { await checkEdges(page); await checkTuning(page); await checkScroll(page); }
       await page.close();
     }
   } finally {

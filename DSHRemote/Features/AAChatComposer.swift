@@ -10,6 +10,7 @@ struct AAChatComposer: View {
     let motion: AAMotionProfile
     var previewExpanded: Bool? = nil
     let canSend: Bool
+    var readOnly = false
     let onSend: (CGPoint) -> Void
     @State private var origin = DraftOrigin()
     let showModels: () -> Void
@@ -25,8 +26,9 @@ struct AAChatComposer: View {
     @Environment(\.colorScheme) private var scheme
 
     private var expanded: Bool { previewExpanded ?? (focused.wrappedValue || !files.isEmpty) }
-    private var enabled: Bool {
-        canSend && !loadingFiles && (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !files.isEmpty)
+    private var sendState: AASendState {
+        AASendState(text: draft, hasFiles: !files.isEmpty, loadingFiles: loadingFiles,
+                    canSend: canSend, readOnly: readOnly)
     }
     private var capsule: RoundedRectangle {
         RoundedRectangle(cornerRadius: expanded ? 25 : 29, style: .continuous)
@@ -108,19 +110,29 @@ struct AAChatComposer: View {
     }
 
     private var sendButton: some View {
-        Button(action: { onSend(origin.point) }) {
-            Image(systemName: "arrow.up")
-                .font(.system(size: 20, weight: .semibold))
-                .foregroundStyle(enabled && scheme == .dark ? Color.black : Color.white)
-                .frame(width: 44, height: 36)
-                .background(enabled ? Color.primary : Color(uiColor: .systemGray3), in: Capsule())
-                .frame(width: 46, height: 44)
-                .contentShape(Rectangle())
+        let state = sendState
+        let light = scheme == .light
+        // Draw an explicit foreground and fill. A semantic primary color
+        // inside glass can inherit vibrancy from the surrounding material.
+        let fill = state == .empty ? Color(uiColor: .systemGray3) : (light ? Color.black : Color.white)
+        let ink = state == .empty || light ? Color.white : Color.black
+        return Button {
+            guard sendState == .ready else { return }
+            onSend(origin.point)
+        } label: {
+            ZStack {
+                Capsule().fill(fill).frame(width: 44, height: 36)
+                Image(systemName: state.icon)
+                    .font(.system(size: state == .waiting || state == .readOnly ? 15 : 20, weight: .semibold))
+                    .foregroundStyle(ink)
+            }
+            .frame(width: 46, height: 44)
+            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .disabled(!enabled)
-        .accessibilityLabel("发送")
-        .animation(reduceMotion ? nil : .easeOut(duration: motion.seconds(.sendButton)), value: enabled)
+        .buttonStyle(ComposerSendStyle())
+        .disabled(state != .ready)
+        .accessibilityLabel(state.label)
+        .animation(reduceMotion ? nil : .easeOut(duration: motion.seconds(.sendButton)), value: state)
     }
 
     private var plus: some View {
@@ -301,5 +313,11 @@ private struct ComposerSurface: ViewModifier {
                 .overlay { shape.strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.75) }
                 .shadow(color: .black.opacity(0.06), radius: 9, y: 3)
         }
+    }
+}
+
+private struct ComposerSendStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.opacity(configuration.isPressed ? 0.76 : 1)
     }
 }

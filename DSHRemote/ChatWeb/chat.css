@@ -5,6 +5,7 @@
 }
 :root {
   color-scheme: light dark;
+  overflow-anchor:none; scroll-behavior:auto;
   --ink:#222220; --muted:#777773; --subtle:#92928f; --line:#dededa;
   --paper:#fff; --fill:#f5f5f3; --bubble:#ededf0; --accent:#3569c8;
   --keyword:#8b3182; --string:#12704c; --number:#ad5310; --symbol:#2655a4;

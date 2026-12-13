@@ -3,7 +3,7 @@ import SwiftUI
 struct AAChatView: View {
     @StateObject private var model: AAChatModel
     @State private var draft = ""
-    @State private var motion = AAMotionProfile(defaults: .standard)
+    @State private var motion = AAMotionPreferences.shared.profile
     @State private var sendOrigin = CGPoint.zero
     @State private var attachments: [AAUpload] = []
     @FocusState private var focused: Bool
@@ -63,10 +63,19 @@ struct AAChatView: View {
                 }
             }
         }
-        .task { await model.start() }
+        .task {
+            motion = AAMotionPreferences.shared.profile
+            await model.start()
+        }
+        .task(id: needsSendRefresh) {
+            // Reconcile a missed completion or takeover event once per blocked draft.
+            guard needsSendRefresh else { return }
+            do { try await Task.sleep(for: .milliseconds(700)) } catch { return }
+            if needsSendRefresh { await model.recheckSendStatus() }
+        }
         .onDisappear { model.stop() }
         .sheet(item: $sheet, onDismiss: {
-            motion = AAMotionProfile(defaults: .standard)
+            motion = AAMotionPreferences.shared.profile
             if restoreFocus { focused = true; restoreFocus = false }
         }) { page in
             switch page {
@@ -160,9 +169,14 @@ struct AAChatView: View {
                 .font(.footnote).foregroundStyle(.red).padding(.horizontal, 18).padding(.bottom, 8)
             }
             AAChatComposer(draft: $draft, files: $attachments, focused: $focused,
-                           runtime: model.runtime, motion: motion, canSend: model.canSend, onSend: send,
+                           runtime: model.runtime, motion: motion, canSend: model.canSend, readOnly: !model.takeover, onSend: send,
                            showModels: { present(.models) }, showUsage: { present(.usage) })
         }
+    }
+
+    private var needsSendRefresh: Bool {
+        model.ready && !model.sending && !model.changingModel &&
+            (model.session.isRunning || !model.takeover) && (!draft.isEmpty || !attachments.isEmpty)
     }
 
     private func present(_ page: ChatSheet) {

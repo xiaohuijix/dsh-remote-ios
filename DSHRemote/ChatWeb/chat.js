@@ -220,7 +220,58 @@
     body.classList.toggle('hasFooter',bottomInset>0);
     resize();
   };
-  function layout() {
+  // One follow animation for all incoming chunks. Each increase in the
+  // visible bottom adds a decelerating movement, never a jump to scrollHeight.
+  let followFrame=0, journey=null;
+  function stopJourney() {
+    if (followFrame) cancelAnimationFrame(followFrame);
+    followFrame=0;
+    journey=null;
+  }
+  function advanceFollow(now) {
+    followFrame=0;
+    if (!follow || !journey) return;
+    const j=journey;
+    if (reduced()) { stopJourney(); scrollTo(0,j.bottom); return; }
+    let hidden=0;
+    if (j.part) {
+      const starts=j.part.lineStarts;
+      while (j.line+1<starts.length && starts[j.line+1]<=now) ++j.line;
+      hidden=j.part.revealTail[j.line] || 0;
+      if (j.line+1>=starts.length) j.part=null;
+    }
+    const target=Math.max(0,j.bottom-hidden);
+    if (target>j.goal) {
+      j.steps.push({at:now,dist:target-j.goal,duration:ChatMotion.times.replyScroll});
+      j.goal=target;
+    }
+    let remaining=0;
+    while (j.steps.length && now-j.steps[0].at>=j.steps[0].duration) j.steps.shift();
+    for (const step of j.steps) {
+      const p=Math.min(1,Math.max(0,(now-step.at)/step.duration));
+      remaining+=step.dist*(1-p)**3;
+    }
+    const next=Math.min(j.bottom,j.goal-remaining);
+    if (next>=scrollY+.35 || !j.steps.length && !j.part) scrollTo(0,next);
+    if (j.steps.length || j.part) followFrame=requestAnimationFrame(advanceFollow);
+    else journey=null;
+  }
+  function followBottom(animate) {
+    const end=Math.max(0,document.documentElement.scrollHeight-innerHeight);
+    if (!animate || reduced() || end<=scrollY) {
+      stopJourney();
+      scrollTo(0,end);
+      return;
+    }
+    let tail=root.lastElementChild?.lastElementChild;
+    while (tail?.hidden) tail=tail.previousElementSibling;
+    if (!journey) journey={goal:scrollY,steps:[]};
+    journey.bottom=end;
+    journey.part=tail?.revealTail ? tail : null;
+    journey.line=0;
+    if (!followFrame) advanceFollow(document.timeline.currentTime??performance.now());
+  }
+  function layout(animate=false) {
     if (document.body.classList.contains('detail')) return;
     if (!pinned?.isConnected) pinned=null;
     // Keep one landing coordinate while UIKit dismisses the keyboard.
@@ -229,7 +280,9 @@
       pinned.getBoundingClientRect().top-18) : 0;
     const height=pad+'px';
     if (space.style.height!==height) space.style.height=height;
-    if (follow) scrollTo(0,document.documentElement.scrollHeight);
+    // While the spacer absorbs all growth, preserve the bubble's landing
+    // immediately (WebKit clamps scrollY when the running label disappears).
+    if (follow) followBottom(pad<=0 && (animate || !!journey));
     bottom.hidden=follow || document.documentElement.scrollHeight-scrollY-innerHeight < 60;
   }
   function resize() {
@@ -296,12 +349,13 @@
     const sent=data.sent && nodes.get(data.sent);
     const launch=sent && lastSent!==data.sent && (!first || data.local);
     lastSent=data.sent;
+    if (launch || first) stopJourney();
     if (launch) {
       landing=topInset+Math.min(76,Math.max(52,(innerHeight-topInset-bottomInset)*.105));
       pinned=sent;
       follow=true;
     }
-    if (dirty || launch) layout();
+    if (dirty || launch) layout(!first && !launch);
     if (launch) fly(sent,data.origin,oldY);
     first=false;
   };
@@ -323,6 +377,11 @@
       if (old.length) {first=true;frame(old);}
       const bubble={id:'out',kind:'user',text:old.length?'日落是几点？':'今天适合散步吗？'};
       frame([...old,bubble],{local:true,sent:'out',origin:{x:24,y:innerHeight-18}});
+    } else if (scene==='scroll') {
+      const earlier=text('earlier','夕阳快落山了。\n从东边的入口出发，\n穿过两排高高的水杉。\n\n走过木桥，沿湖的小路一直通到山脚。\n\n水面上有一只小船，岸边是刚亮的路灯。\n\n再往前走一小段，就能看到湖心的小岛。');
+      first=true;
+      frame([earlier]);
+      frame([earlier,text('next','风慢慢停了，\n湖面映出第一颗星星。\n我们在长椅上坐了一会儿。')]);
     } else if (scene==='thinking') {
       frame([{id:'r',kind:'think',active:true,text:'正在整理湖边的散步路线'},
              {id:'t',kind:'tool',title:'查询天气',summary:'傍晚'}],{running:true});
@@ -335,16 +394,21 @@
     }
   };
   addEventListener('resize',resize);
-  document.fonts.ready.then(layout);
-  document.addEventListener('touchmove',()=>{follow=false},{passive:true});
-  document.addEventListener('wheel',()=>{follow=false},{passive:true});
+  document.fonts.ready.then(()=>layout());
+  function interruptFollow() {
+    follow=false;
+    stopJourney();
+    bottom.hidden=document.documentElement.scrollHeight-scrollY-innerHeight<4;
+  }
+  document.addEventListener('touchmove',interruptFollow,{passive:true});
+  document.addEventListener('wheel',interruptFollow,{passive:true});
   document.addEventListener('scroll',()=>{
     if (!document.body.classList.contains('detail')) {
-      if (!follow) follow=document.documentElement.scrollHeight-scrollY-innerHeight<44;
+      if (!follow) follow=document.documentElement.scrollHeight-scrollY-innerHeight<4;
       bottom.hidden=follow;
     }
   },{passive:true});
-  bottom.onclick=()=>{follow=true;layout()};
+  bottom.onclick=()=>{follow=true;layout(true)};
   document.addEventListener('click',event=>{
     if (!event.target.closest('button,a') && !getSelection()?.toString()) post({dismiss:true});
   });

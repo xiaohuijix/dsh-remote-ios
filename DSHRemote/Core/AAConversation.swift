@@ -89,6 +89,33 @@ struct AAConversation {
     }
 }
 
+enum AASendState: Equatable {
+    case empty, ready, readOnly, waiting
+
+    init(text: String, hasFiles: Bool, loadingFiles: Bool, canSend: Bool, readOnly: Bool) {
+        if loadingFiles { self = .waiting }
+        else if !hasFiles && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { self = .empty }
+        else if readOnly { self = .readOnly }
+        else { self = canSend ? .ready : .waiting }
+    }
+
+    var icon: String {
+        switch self {
+        case .empty, .ready: return "arrow.up"
+        case .readOnly: return "lock.fill"
+        case .waiting: return "hourglass"
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .empty, .ready: return "发送"
+        case .readOnly: return "当前只读，请先开启接管"
+        case .waiting: return "正在等待会话或附件就绪"
+        }
+    }
+}
+
 struct AAChoice: Identifiable, Equatable {
     let id: String
     let label: String

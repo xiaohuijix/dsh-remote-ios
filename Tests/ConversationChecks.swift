@@ -2,7 +2,7 @@ import Foundation
 
 @main
 enum ConversationChecks {
-    static func main() throws {
+    @MainActor static func main() throws {
         let decoder = JSONDecoder()
         func user(_ id: String, _ seq: Int, _ client: String? = nil) throws -> AATimelineItem {
             let data: [String: Any] = ["id": id, "role": "user", "type": "message",
@@ -83,10 +83,10 @@ enum ConversationChecks {
         profile[.speed] = 50
         profile[.paragraphGap] = 185
         profile[.lineGap] = 17
-        profile[.firstFlight] = 872
+        profile[.firstRise] = 872
         precondition(profile.webTimes["paragraphGap"] == 370)
         precondition(profile.webTimes["lineGap"] == 34)
-        precondition(profile.webTimes["firstFlight"] == 1744)
+        precondition(profile.webTimes["firstRise"] == 1744)
         precondition(profile.seconds(.open) == 0.76)
         profile.save(to: defaults)
         let loaded = AAMotionProfile(defaults: defaults)
@@ -95,11 +95,43 @@ enum ConversationChecks {
             precondition(loaded.parameterText.contains(field.spec.title))
         }
         profile.reset(.reply)
-        precondition(profile[.lineGap] == 10 && profile[.firstFlight] == 872)
+        precondition(profile[.lineGap] == 10 && profile[.firstRise] == 872)
         profile[.speed] = 0
         profile[.lineGap] = -2
         profile[.close] = Int.max
         precondition(profile.speed == 0.25 && profile[.lineGap] == 0 && profile[.close] == 1500)
-        print("Conversation, runtime and motion profile checks passed")
+        // Verify the send button independently of glass and semantic colors.
+        func key(_ text: String, files: Bool = false, pending: Bool = false,
+                 ready: Bool = true, readOnly: Bool = false) -> AASendState {
+            AASendState(text: text, hasFiles: files, loadingFiles: pending, canSend: ready, readOnly: readOnly)
+        }
+        precondition(key("") == .empty && key(" \n　") == .empty)
+        precondition(key("好") == .ready && key("", files: true) == .ready)
+        precondition(key("Hi", pending: true) == .waiting && key("Hi", ready: false) == .waiting)
+        precondition(key("Hi", ready: false, readOnly: true) == .readOnly)
+        defaults.removePersistentDomain(forName: suite)
+        defaults.set(["speed": 55, "lineDuration": 450, "firstFlight": 836,
+                      "followFlight": 946, "lineGap": 23, "paragraphGap": 0], forKey: "chat.motion.v1")
+        let location = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        defer { try? FileManager.default.removeItem(at: location) }
+        let file = location.appendingPathComponent("animation.json")
+        let editor = AAMotionPreferences(defaults: defaults, backup: file)
+        precondition(editor.profile[.lineRise] + editor.profile[.lineReturn] == 450)
+        precondition(editor.profile[.firstRise] + editor.profile[.firstReturn] == 836)
+        precondition(editor.profile[.followRise] + editor.profile[.followReturn] == 946)
+        precondition(editor.profile.speed == 0.55 && editor.profile[.paragraphGap] == 0)
+        let up = editor.profile[.firstRise]
+        editor.profile[.firstReturn] = 777
+        editor.profile[.lineReturn] = 401
+        editor.profile[.replyScroll] = 600
+        precondition(editor.profile[.firstRise] == up)
+        precondition(AAMotionProfile(defaults: defaults) == editor.profile)
+        defaults.removePersistentDomain(forName: suite)
+        let reopened = AAMotionPreferences(defaults: defaults, backup: file)
+        precondition(reopened.profile == editor.profile)
+        reopened.profile.reset(.reply)
+        precondition(AAMotionProfile(defaults: defaults, backup: file)[.lineReturn] == 158)
+        precondition(reopened.profile[.firstReturn] == 777)
+        print("Conversation, send state, motion migration, persistence and reload passed")
     }
 }
