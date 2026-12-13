@@ -53,6 +53,9 @@ jobs:
       - name: 编译失败时输出日志摘要
         if: failure()
         run: |
+          grep -E '(^|[[:space:]])error:' build.log | cut -c1-500 | sort -u | sed -n '1,10p' | while IFS= read -r message; do
+            printf '::error::%s\n' "$message"
+          done || true
           {
             echo '## 编译失败日志（末尾 200 行）'
             echo '```text'

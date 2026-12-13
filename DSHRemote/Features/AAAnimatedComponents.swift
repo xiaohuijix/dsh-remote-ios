@@ -132,7 +132,7 @@ struct AAChatDocument: UIViewRepresentable {
                 "local": parent.rows.contains { $0.id == parent.sent && $0.item.isLocal }
             ]
             web.callAsyncJavaScript("window.renderChat(data)", arguments: ["data": payload],
-                                    in: nil, contentWorld: .page, completionHandler: nil)
+                                    in: nil, in: .page, completionHandler: nil)
         }
 
         private func payload(_ row: AAChatRow) -> [String: Any] {
