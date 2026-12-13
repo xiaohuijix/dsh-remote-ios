@@ -3,6 +3,7 @@ import SwiftUI
 struct AAChatView: View {
     @StateObject private var model: AAChatModel
     @State private var draft = ""
+    @State private var motion = AAMotionProfile(defaults: .standard)
     @State private var sendOrigin = CGPoint.zero
     @State private var attachments: [AAUpload] = []
     @FocusState private var focused: Bool
@@ -11,11 +12,12 @@ struct AAChatView: View {
     @Environment(\.colorScheme) private var scheme
 
     private enum ChatSheet: Identifiable {
-        case models, usage, detail(String)
+        case models, usage, motion, detail(String)
         var id: String {
             switch self {
             case .models: return "models"
             case .usage: return "usage"
+            case .motion: return "motion"
             case .detail(let key): return "detail-" + key
             }
         }
@@ -28,7 +30,7 @@ struct AAChatView: View {
     var body: some View {
         VStack(spacing: 0) {
             AAChatDocument(rows: model.timeline.rows, loaded: model.ready, running: model.session.isRunning || model.sending,
-                           sent: model.lastSendID, origin: sendOrigin, onOpen: { id in
+                           sent: model.lastSendID, origin: sendOrigin, motion: motion, onOpen: { id in
                 focused = false
                 sheet = .detail(id)
             }, onDismissKeyboard: { focused = false })
@@ -66,7 +68,7 @@ struct AAChatView: View {
                 .font(.footnote).foregroundStyle(.red).padding(.horizontal, 18).padding(.bottom, 8)
             }
             AAChatComposer(draft: $draft, files: $attachments, focused: $focused,
-                           runtime: model.runtime, canSend: model.canSend, onSend: send,
+                           runtime: model.runtime, motion: motion, canSend: model.canSend, onSend: send,
                            showModels: { present(.models) }, showUsage: { present(.usage) })
         }
         .coordinateSpace(name: "AAChatSurface")
@@ -74,6 +76,11 @@ struct AAChatView: View {
         .navigationTitle(model.session.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { present(.motion) } label: {
+                    Label("动效调节", systemImage: "slider.horizontal.3")
+                }
+            }
             if model.session.isRunning {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { Task { await model.interrupt() } } label: { Label("打断", systemImage: "stop.circle") }
@@ -83,9 +90,14 @@ struct AAChatView: View {
         .task { await model.start() }
         .onDisappear { model.stop() }
         .sheet(item: $sheet, onDismiss: {
+            motion = AAMotionProfile(defaults: .standard)
             if restoreFocus { focused = true; restoreFocus = false }
         }) { page in
             switch page {
+            case .motion:
+                AAMotionSettings()
+                    .presentationDetents([.large])
+                    .presentationDragIndicator(.visible)
             case .models:
                 AAModelPicker(model: model)
                     .presentationDetents([.medium, .large])

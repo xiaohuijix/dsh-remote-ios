@@ -190,7 +190,7 @@
         if (animate && !reduced()) button.animate([
           {opacity:0,transform:'translate3d(0,5px,0)'},
           {opacity:1,transform:'translate3d(0,0,0)'}
-        ],{duration:245,easing:'cubic-bezier(.21,.69,.3,1)'});
+        ],{duration:ChatMotion.times.disclosure,id:'disclosure',easing:'cubic-bezier(.21,.69,.3,1)'});
       }
       // Retain the animated span AND its class across token updates.
       button.classList.toggle('active',!!row.active);
@@ -240,17 +240,25 @@
   }
   function status(active) {
     running.hidden=!active;
-    if (!active) { clearInterval(timer);started=null;return; }
+    if (!active) {
+      if (started!=null) {
+        clearInterval(timer);
+        started=null;
+        for (const animation of running.getAnimations()) animation.cancel();
+      }
+      return;
+    }
     if (started!=null) return;
     started=Date.now();
     if (!reduced() && !first) running.animate([
       {opacity:0,transform:'translate3d(0,5px,0)'},
       {opacity:1,transform:'translate3d(0,0,0)'}
-    ],{delay:150,duration:220,easing:'cubic-bezier(.21,.7,.31,1)',fill:'backwards'});
+    ],{delay:ChatMotion.times.status*150/220,duration:ChatMotion.times.status,id:'status',easing:'cubic-bezier(.21,.7,.31,1)',fill:'backwards'});
     const tick=()=>running.lastElementChild.textContent='深度求索中，用时 '+Math.max(1,Math.floor((Date.now()-started)/1000))+' 秒 …';
     tick();timer=setInterval(tick,1000);
   }
   window.renderChat = data => {
+    ChatMotion.configure(data.timings);
     if (document.documentElement.style.fontSize!==data.font+'px') document.documentElement.style.fontSize=data.font+'px';
     document.body.classList.toggle('detail',!!data.detail);
     let dirty=first || running.hidden===data.running || nodes.size!==data.order.length;
@@ -283,6 +291,33 @@
     if (dirty || launch) layout();
     if (launch) fly(sent,data.origin,oldY);
     first=false;
+  };
+  // An isolated WKWebView drives these scenes using the same renderer as chat.
+  // No real session data, external calls, or synthetic messages in the live timeline.
+  window.previewChat = (scene,timings) => {
+    document.body.classList.add('preview');
+    const frame=(rows,extra={})=>window.renderChat({
+      changes:rows,order:rows.map(r=>r.id),font:15,running:false,detail:false,sent:'',timings,...extra
+    });
+    const text=(id,text)=>({id,kind:'assistant',text});
+    pinned=null;
+    lastSent=null;
+    follow=true;
+    first=true;
+    frame([]);
+    if (scene==='first' || scene==='follow') {
+      const old=scene==='follow' ? [text('earlier','春天适合去哪里散步？\n\n沿湖边的小路走一走，傍晚的光线很柔和。\n\n也可以带上相机，等日落时拍几张照片。')] : [];
+      if (old.length) {first=true;frame(old);}
+      const bubble={id:'out',kind:'user',text:old.length?'日落是几点？':'今天适合散步吗？'};
+      frame([...old,bubble],{local:true,sent:'out',origin:{x:24,y:innerHeight-18}});
+    } else if (scene==='thinking') {
+      frame([{id:'r',kind:'think',active:true,text:'正在整理湖边的散步路线'},
+             {id:'t',kind:'tool',title:'查询天气',summary:'傍晚'}],{running:true});
+    } else if (scene==='table') {
+      frame([text('demo','| 时间 | 地点 |\n| --- | --- |\n| 傍晚 | 湖边小径 |\n| 日落 | 观景台 |')]);
+    } else {
+      frame([text('demo','傍晚沿着湖边的小路散步，\n看风吹过树梢，\n看远处的灯一盏盏亮起来。\n\n回去时，刚好能看见月亮。')]);
+    }
   };
   addEventListener('resize',resize);
   document.fonts.ready.then(layout);

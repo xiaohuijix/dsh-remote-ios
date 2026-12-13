@@ -4,6 +4,8 @@ import SwiftUI
 struct AADeviceListView: View {
     @EnvironmentObject private var model: AAAppModel
 
+    @State private var showMotion = false
+
     var body: some View {
         NavigationStack {
             List {
@@ -43,6 +45,7 @@ struct AADeviceListView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
+                        Button("动效调节", systemImage: "slider.horizontal.3") { showMotion = true }
                         Button("刷新") { Task { await model.refresh() } }
                         Button("退出登录", role: .destructive) { Task { await model.logout() } }
                     } label: {
@@ -50,6 +53,7 @@ struct AADeviceListView: View {
                     }
                 }
             }
+            .sheet(isPresented: $showMotion) { AAMotionSettings() }
             .navigationDestination(for: AAConnector.self) { device in
                 AADeviceSessionsView(device: device)
             }

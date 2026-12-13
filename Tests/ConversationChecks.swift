@@ -41,6 +41,31 @@ enum ConversationChecks {
         runtime.apply(try decoder.decode(AASessionState.self, from: Data(state.utf8)))
         precondition(runtime.title == "Demo" && runtime.effort == "Max")
         precondition(runtime.total == 172 && runtime.fraction == 0.7)
-        print("Conversation and runtime checks passed")
+        let suite = "DSHRemote.MotionTests." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var profile = AAMotionProfile(defaults: defaults)
+        precondition(profile.speed == 0.75 && profile[.lineGap] == 10)
+        profile[.speed] = 50
+        profile[.paragraphGap] = 185
+        profile[.lineGap] = 17
+        profile[.firstFlight] = 872
+        precondition(profile.webTimes["paragraphGap"] == 370)
+        precondition(profile.webTimes["lineGap"] == 34)
+        precondition(profile.webTimes["firstFlight"] == 1744)
+        precondition(profile.seconds(.open) == 0.76)
+        profile.save(to: defaults)
+        let loaded = AAMotionProfile(defaults: defaults)
+        precondition(profile == loaded && loaded.parameterText.contains("0.50×"))
+        for field in AAMotionField.allCases {
+            precondition(loaded.parameterText.contains(field.spec.title))
+        }
+        profile.reset(.reply)
+        precondition(profile[.lineGap] == 10 && profile[.firstFlight] == 872)
+        profile[.speed] = 0
+        profile[.lineGap] = -2
+        profile[.close] = Int.max
+        precondition(profile.speed == 0.25 && profile[.lineGap] == 0 && profile[.close] == 1500)
+        print("Conversation, runtime and motion profile checks passed")
     }
 }

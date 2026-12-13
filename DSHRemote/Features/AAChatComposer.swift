@@ -7,6 +7,8 @@ struct AAChatComposer: View {
     @Binding var files: [AAUpload]
     let focused: FocusState<Bool>.Binding
     let runtime: AARuntime
+    let motion: AAMotionProfile
+    var previewExpanded: Bool? = nil
     let canSend: Bool
     let onSend: (CGPoint) -> Void
     @State private var origin = DraftOrigin()
@@ -22,7 +24,7 @@ struct AAChatComposer: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
 
-    private var expanded: Bool { focused.wrappedValue || !files.isEmpty }
+    private var expanded: Bool { previewExpanded ?? (focused.wrappedValue || !files.isEmpty) }
     private var enabled: Bool {
         canSend && !loadingFiles && (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !files.isEmpty)
     }
@@ -75,7 +77,7 @@ struct AAChatComposer: View {
         .contentShape(capsule)
         .padding(.horizontal, expanded ? 8 : 15)
         .padding(.bottom, expanded ? 5 : 9)
-        .animation(reduceMotion ? nil : .spring(response: expanded ? 0.38 : 0.32, dampingFraction: 0.86, blendDuration: 0.13), value: expanded)
+        .animation(reduceMotion ? nil : .spring(response: motion.seconds(expanded ? .open : .close), dampingFraction: 0.86, blendDuration: 0.13 / motion.speed), value: expanded)
         .photosPicker(isPresented: $showPhotoPicker, selection: $pickerItems, maxSelectionCount: 4, matching: .images)
         .onChange(of: pickerItems) { _, items in
             guard !items.isEmpty else { return }
@@ -121,7 +123,7 @@ struct AAChatComposer: View {
         .buttonStyle(.plain)
         .disabled(!enabled)
         .accessibilityLabel("发送")
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: enabled)
+        .animation(reduceMotion ? nil : .easeOut(duration: motion.seconds(.sendButton)), value: enabled)
     }
 
     private var plus: some View {

@@ -1,7 +1,23 @@
 'use strict';
 // All times are on the document animation timeline (ms). No JS frame loop.
 window.ChatMotion = (() => {
-  const lineGap = 10, paragraphGap = 50, lineDuration = 320, tableDuration = 265;
+  // Native sends effective milliseconds. Fallbacks match the original 0.8.1 timing.
+  const base=Object.freeze({
+    firstFlight:502,followFlight:558,history:360,lineGap:10,paragraphGap:50,
+    lineDuration:320,tableDuration:265,shimmer:2100,disclosure:245,status:220
+  });
+  const times={...base};
+  function configure(values) {
+    if (!values) return;
+    for (const name of Object.keys(base)) {
+      const minimum=(name==='lineGap' || name==='paragraphGap') ? 0 : 1;
+      const n=values[name];
+      const next=Number.isFinite(n) ? Math.max(minimum,Math.min(n,24000)) : base[name];
+      if (times[name]===next) continue;
+      times[name]=next;
+      if (name==='shimmer') document.documentElement.style.setProperty('--shimmer', next+'ms');
+    }
+  }
   const now = () => document.timeline.currentTime ?? performance.now();
 
   // Residual distance of an underdamped spring with zero initial velocity.
@@ -21,7 +37,9 @@ window.ChatMotion = (() => {
     const x = (origin?.x || 50) - rect.left - 14;
     const y = Math.max(18, (origin?.y || innerHeight + 15) - rect.top - Math.min(22,rect.height/2));
     const peak = initial ? 295 : 328;
+    // Scale the playback clock only. Preserve the shape and overshoot at every speed.
     const duration = peak * 1.7;
+    const playback = initial ? times.firstFlight : times.followFlight;
     const amount = Math.min(.075, Math.max(.012, 8 / y));
     const frames = [];
     // Sample once, then let WebKit compose the motion. Horizontal motion
@@ -37,11 +55,11 @@ window.ChatMotion = (() => {
         opacity, offset:p
       });
     }
-    bubble.animate(frames,{duration,easing:'linear',id:'outgoing'});
+    bubble.animate(frames,{duration:playback,easing:'linear',id:'outgoing'});
     if (delta > 0) {
       const slide = [{transform:'translate3d(0,'+delta+'px,0)'},{transform:'translate3d(0,0,0)'}];
       for (const item of history) item.animate(slide,{
-        duration:peak+32,easing:'cubic-bezier(.2,.02,.19,1)',id:'history'
+        duration:times.history,easing:'cubic-bezier(.2,.02,.19,1)',id:'history'
       });
     }
   }
@@ -120,13 +138,13 @@ window.ChatMotion = (() => {
   function reveal(part, start, previous) {
     const atomic = part.matches(':has(> .table),:has(> pre),:has(> hr)');
     const table = part.firstElementChild?.classList.contains('table');
-    const duration = table ? tableDuration : lineDuration;
+    const duration = table ? times.tableDuration : times.lineDuration;
     const lines = atomic ? [] : linesOf(part);
     const time = now();
     const starts = [];
     for (let n=0; n<Math.max(1,lines.length); ++n) {
       const old = previous?.[n];
-      starts.push(old ?? Math.max(start, (starts[n-1] ?? -Infinity) + lineGap));
+      starts.push(old ?? Math.max(start, (starts[n-1] ?? -Infinity) + times.lineGap));
     }
     part.lineStarts = starts;
     part.finishAt = starts.at(-1) + duration;
@@ -166,7 +184,7 @@ window.ChatMotion = (() => {
       if (!part.pending) continue;
       // Reserve an absolute start time. Timer jitter must never add a frame
       // to the gap between every pair of paragraphs.
-      const earliest = (part.previousElementSibling?.finishAt ?? -Infinity) + paragraphGap;
+      const earliest = (part.previousElementSibling?.finishAt ?? -Infinity) + times.paragraphGap;
       const due = Math.max(earliest, part.arrival);
       const wait = due - performance.now();
       if (wait > 36) {
@@ -184,5 +202,5 @@ window.ChatMotion = (() => {
     }
   }
 
-  return {flight,drain};
+  return {flight,drain,configure,times};
 })();

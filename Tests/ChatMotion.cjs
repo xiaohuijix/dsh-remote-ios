@@ -100,6 +100,52 @@ async function check(page, width) {
   console.log(JSON.stringify({width,trace,landing,shimmer,lines:info.times.length,paragraph}));
 }
 
+async function checkTuning(page) {
+  await page.setViewportSize({width:358,height:182});
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  const times={firstFlight:800,followFlight:1040,history:580,lineDuration:500,
+    lineGap:45,paragraphGap:170,tableDuration:680,shimmer:3100,disclosure:370,status:410};
+  const sample=async (scene,overrides={})=>page.evaluate(([name,values])=>{
+    window.previewChat(name,values);
+    const durations={};
+    for(const a of document.getAnimations()) {
+      const key=a.id || a.animationName;
+      if (key) durations[key]=Math.round(a.effect.getTiming().duration);
+    }
+    return {...durations,starts:document.querySelector('.piece')?.lineStarts};
+  },[scene,{...times,...overrides}]);
+  const first=await sample('first');
+  assert.equal(first.outgoing,800);
+  const follow=await sample('follow');
+  assert.equal(follow.outgoing,1040);
+  assert.equal(follow.history,580);
+  const reply=await sample('reply');
+  assert.equal(reply['line-0'],500);
+  assert.equal(reply.starts[1]-reply.starts[0],45);
+  await page.waitForFunction(()=>document.querySelector('.piece:last-child')?.lineStarts);
+  const gap=await page.evaluate(()=>{
+    const [a,b]=document.querySelectorAll('.piece');
+    return b.lineStarts[0]-a.finishAt;
+  });
+  assert.ok(Math.abs(gap-170)<.01);
+  const table=await sample('table');
+  assert.equal(table.table,680);
+  const thinking=await sample('thinking');
+  assert.equal(thinking.glow,3100);
+  assert.equal(thinking.disclosure,370);
+  assert.equal(thinking.status,410);
+  await sample('thinking',{status:900});
+  const current=await page.evaluate(()=>document.getAnimations().filter(a=>a.id==='status').map(a=>a.effect.getTiming().duration));
+  assert.deepEqual(current,[900]);
+  const simultaneous=await sample('reply',{lineGap:0,paragraphGap:0});
+  assert.equal(new Set(simultaneous.starts).size,1);
+  await sample('first',{firstFlight:1700});
+  await page.waitForTimeout(600);
+  assert.equal(await page.locator('.piece').count(),0);
+  assert.equal(await page.locator('.bubble').count(),1);
+  console.log('PASS motion tuning and isolated replay',JSON.stringify(times));
+}
+
 (async()=>{
   const webKit=process.env.CHAT_BROWSER==='webkit';
   const browser=webKit ? await webkit.launch() : await chromium.launch({
@@ -115,6 +161,7 @@ async function check(page, width) {
       const page=await browser.newPage({viewport:{width,height:425},locale:'zh-CN',reducedMotion:'no-preference'});
       await page.goto(pathToFileURL(join(folder,'ChatWeb','index.html')).href);
       await check(page,width);
+      if (width===393) await checkTuning(page);
       await page.close();
     }
   } finally {

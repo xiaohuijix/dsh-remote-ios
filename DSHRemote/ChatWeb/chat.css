@@ -54,7 +54,7 @@ article {min-width:0}
 .active .summary, #running span {
   background:linear-gradient(102deg,currentColor 30%,color-mix(in srgb,currentColor 36%,var(--paper)) 49%,currentColor 68%) 100% 0/300% 100%;
   -webkit-background-clip:text;
-  background-clip:text; -webkit-text-fill-color:transparent; animation:glow 2.1s linear infinite
+  background-clip:text; -webkit-text-fill-color:transparent; animation:glow var(--shimmer,2100ms) linear infinite
 }
 @keyframes glow {to {background-position:0 0}}
 #bottom {position:fixed;right:18px;bottom:15px;z-index:2;background:var(--paper);border:1px solid var(--line);border-radius:50%;
@@ -101,3 +101,9 @@ tr+tr,tbody {border-top:1px solid var(--line)}
   .whale {background-image:url('whale-still.svg')}
   .active .summary,#running span {background:none;-webkit-text-fill-color:currentColor;animation:none}
 }
+
+body.preview {padding:3px 17px 10px}
+.preview .assistant {margin-block:3px}
+.preview .prose {line-height:1.52}
+.preview .user {margin-top:9px}
+.preview #bottom {display:none}

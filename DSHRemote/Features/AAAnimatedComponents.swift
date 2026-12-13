@@ -9,19 +9,26 @@ struct AAChatDocument: UIViewRepresentable {
     var running = false
     var sent: String?
     var origin: CGPoint
+    var motion: AAMotionProfile
+    var preview: String?
+    var replay: Int
     var detail = false
     var onOpen: (String) -> Void = { _ in }
     var onDismissKeyboard: () -> Void = {}
     @ScaledMetric(relativeTo: .body) private var pointSize: CGFloat = 17
 
     init(rows: [AAChatRow], loaded: Bool = true, running: Bool = false, sent: String? = nil,
-         origin: CGPoint = .zero, detail: Bool = false,
+         origin: CGPoint = .zero, motion: AAMotionProfile = AAMotionProfile(),
+         preview: String? = nil, replay: Int = 0, detail: Bool = false,
          onOpen: @escaping (String) -> Void = { _ in }, onDismissKeyboard: @escaping () -> Void = {}) {
         self.rows = rows
         self.loaded = loaded
         self.running = running
         self.sent = sent
         self.origin = origin
+        self.motion = motion
+        self.preview = preview
+        self.replay = replay
         self.detail = detail
         self.onOpen = onOpen
         self.onDismissKeyboard = onDismissKeyboard
@@ -64,6 +71,9 @@ struct AAChatDocument: UIViewRepresentable {
         private var previousRunning = false
         private var previousSize: CGFloat = 0
         private var previousSent: String?
+        private var previousMotion: AAMotionProfile?
+        private var previousScene: String?
+        private var previousReplay = -1
         private var queued = false
 
         init(_ parent: AAChatDocument) { self.parent = parent }
@@ -72,6 +82,8 @@ struct AAChatDocument: UIViewRepresentable {
             ready = false
             previous.removeAll()
             previousSize = 0
+            previousReplay = -1
+            previousMotion = nil
             if let page = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "ChatWeb") {
                 web.loadFileURL(page, allowingReadAccessTo: Bundle.main.bundleURL)
             }
@@ -119,19 +131,31 @@ struct AAChatDocument: UIViewRepresentable {
 
         private func flush(_ web: WKWebView) {
             guard ready, parent.loaded else { return }
+            if let preview = parent.preview {
+                guard previousReplay != parent.replay || previousScene != preview || previousMotion != parent.motion else { return }
+                previousScene = preview
+                previousReplay = parent.replay
+                previousMotion = parent.motion
+                web.callAsyncJavaScript("window.previewChat(scene, timings)",
+                                        arguments: ["scene": preview, "timings": parent.motion.webTimes],
+                                        in: nil, in: .page, completionHandler: nil)
+                return
+            }
             let order = parent.rows.map(\.id)
             let changes = parent.rows.compactMap { row -> [String: Any]? in
                 if previous[row.id] == row.item { return nil }
                 return self.payload(row)
             }
             guard !changes.isEmpty || previousOrder != order || previousRunning != parent.running ||
-                  previousSize != parent.pointSize || previousSent != parent.sent else { return }
+                  previousSize != parent.pointSize || previousSent != parent.sent || previousMotion != parent.motion else { return }
+            previousMotion = parent.motion
             previous = Dictionary(parent.rows.map { ($0.id, $0.item) }, uniquingKeysWith: { _, last in last })
             previousOrder = order
             previousRunning = parent.running
             previousSize = parent.pointSize
             previousSent = parent.sent
             let payload: [String: Any] = [
+                "timings": parent.motion.webTimes,
                 "origin": ["x": Double(parent.origin.x), "y": Double(parent.origin.y)],
                 "changes": changes, "order": order, "font": Double(parent.pointSize),
                 "running": parent.running, "sent": parent.sent ?? "", "detail": parent.detail,
