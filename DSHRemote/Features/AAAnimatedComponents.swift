@@ -12,6 +12,7 @@ struct AAChatDocument: UIViewRepresentable {
     var motion: AAMotionProfile
     var topInset: CGFloat
     var bottomInset: CGFloat
+    var keyboard: Bool
     var preview: String?
     var replay: Int
     var detail = false
@@ -21,7 +22,7 @@ struct AAChatDocument: UIViewRepresentable {
 
     init(rows: [AAChatRow], loaded: Bool = true, running: Bool = false, sent: String? = nil,
          origin: CGPoint = .zero, motion: AAMotionProfile = AAMotionProfile(),
-         topInset: CGFloat = 0, bottomInset: CGFloat = 0,
+         topInset: CGFloat = 0, bottomInset: CGFloat = 0, keyboard: Bool = false,
          preview: String? = nil, replay: Int = 0, detail: Bool = false,
          onOpen: @escaping (String) -> Void = { _ in }, onDismissKeyboard: @escaping () -> Void = {}) {
         self.rows = rows
@@ -32,6 +33,7 @@ struct AAChatDocument: UIViewRepresentable {
         self.motion = motion
         self.topInset = topInset
         self.bottomInset = bottomInset
+        self.keyboard = keyboard
         self.preview = preview
         self.replay = replay
         self.detail = detail
@@ -77,6 +79,7 @@ struct AAChatDocument: UIViewRepresentable {
         private var previousSize: CGFloat = 0
         private var previousSent: String?
         private var previousInsets = CGSize.zero
+        private var previousKeyboard = false
         private var previousMotion: AAMotionProfile?
         private var previousScene: String?
         private var previousReplay = -1
@@ -89,6 +92,7 @@ struct AAChatDocument: UIViewRepresentable {
             previous.removeAll()
             previousSize = 0
             previousInsets = .zero
+            previousKeyboard = false
             previousReplay = -1
             previousMotion = nil
             if let page = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "ChatWeb") {
@@ -150,11 +154,13 @@ struct AAChatDocument: UIViewRepresentable {
             }
             // Resizing the input must not rebuild messages or restart their animations.
             let insets = CGSize(width: parent.topInset, height: parent.bottomInset)
-            if insets != previousInsets {
+            if insets != previousInsets || previousKeyboard != parent.keyboard {
+                previousKeyboard = parent.keyboard
                 previousInsets = insets
-                web.callAsyncJavaScript("window.chatInsets(topInset, bottomInset)",
+                web.callAsyncJavaScript("window.chatInsets(topInset, bottomInset, keyboard)",
                                         arguments: ["topInset": Double(parent.topInset),
-                                                    "bottomInset": Double(parent.bottomInset)],
+                                                    "bottomInset": Double(parent.bottomInset),
+                                                    "keyboard": parent.keyboard],
                                         in: nil, in: .page, completionHandler: nil)
             }
             let order = parent.rows.map(\.id)

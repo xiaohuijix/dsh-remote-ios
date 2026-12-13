@@ -79,7 +79,16 @@ enum ConversationChecks {
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         var profile = AAMotionProfile(defaults: defaults)
-        precondition(profile.speed == 0.75 && profile[.lineGap] == 10)
+        precondition(profile.speed == 0.90 && profile.speedText == "0.90×")
+        precondition(AAMotionGroup.allCases.flatMap { $0.fields }.map { profile[$0] } ==
+            [380, 400, 160, 281, 218, 244, 263, 370, 283, 277, 7, 60, 390, 360, 1500, 220, 360])
+        precondition(abs((profile.webTimes["replyScroll"] ?? 0) - 390 / 0.90) < 0.001)
+        defaults.set(["followReturn": 414, "paragraphGap": 0], forKey: "chat.motion.v2")
+        let sparse = AAMotionProfile(defaults: defaults)
+        precondition(sparse[.followReturn] == 414 && sparse[.paragraphGap] == 0 && sparse[.speed] == 75)
+        precondition(sparse[.lineRise] == 162 && sparse[.close] == 320)
+        profile.save(to: defaults)
+        precondition(AAMotionProfile(defaults: defaults) == profile)
         profile[.speed] = 50
         profile[.paragraphGap] = 185
         profile[.lineGap] = 17
@@ -95,7 +104,7 @@ enum ConversationChecks {
             precondition(loaded.parameterText.contains(field.spec.title))
         }
         profile.reset(.reply)
-        precondition(profile[.lineGap] == 10 && profile[.firstRise] == 872)
+        precondition(profile[.lineGap] == 7 && profile[.firstRise] == 872)
         profile[.speed] = 0
         profile[.lineGap] = -2
         profile[.close] = Int.max
@@ -130,7 +139,7 @@ enum ConversationChecks {
         let reopened = AAMotionPreferences(defaults: defaults, backup: file)
         precondition(reopened.profile == editor.profile)
         reopened.profile.reset(.reply)
-        precondition(AAMotionProfile(defaults: defaults, backup: file)[.lineReturn] == 158)
+        precondition(AAMotionProfile(defaults: defaults, backup: file)[.lineReturn] == 277)
         precondition(reopened.profile[.firstReturn] == 777)
         print("Conversation, send state, motion migration, persistence and reload passed")
     }

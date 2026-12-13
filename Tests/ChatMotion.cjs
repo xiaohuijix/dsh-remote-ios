@@ -23,6 +23,10 @@ async function check(page, width) {
     const bubble=document.querySelector('.bubble');
     window.bubbleRef=bubble;
     const anim=bubble.getAnimations()[0];
+    // Hold the same animation during a simulated keyboard resize. On a busy
+    // runner the viewport round-trip can outlast the whole flight.
+    anim.pause();
+    anim.currentTime=45;
     window.flightRef=anim;
     const y=anim.effect.getKeyframes().map(frame=>new DOMMatrix(frame.transform).m42);
     return {start:y[0],peak:Math.min(...y),end:y.at(-1),target:bubble.parentElement.getBoundingClientRect().top};
@@ -33,7 +37,10 @@ async function check(page, width) {
   await send([user],['h','a'],{...event,local:false});
   assert.ok(await page.evaluate(()=>window.bubbleRef===document.querySelector('.bubble') &&
     window.flightRef===window.bubbleRef.getAnimations()[0]));
-  const landing=await page.evaluate(()=>window.bubbleRef.parentElement.getBoundingClientRect().top);
+  const landing=await page.evaluate(()=>{
+    window.flightRef.play();
+    return window.bubbleRef.parentElement.getBoundingClientRect().top;
+  });
   assert.ok(Math.abs(landing-trace.target)<1.1, JSON.stringify({trace,landing}));
   const think={id:'r',kind:'think',text:'检查输入内容',active:true};
   await send([think],['h','a','r'],event);
@@ -69,8 +76,8 @@ async function check(page, width) {
   });
   assert.ok(info.pending && info.times.length>2 && info.peak< -1 && info.peak> -1.7 && info.end===0 && info.start>0);
   assert.equal(Math.min(...info.delays),0);
-  assert.ok(Math.max(...info.delays)>5 && Math.max(...info.delays)<32);
-  for (let i=1;i<info.times.length;i++) assert.ok(Math.abs(info.times[i]-info.times[i-1]-10)<.01);
+  assert.ok(Math.max(...info.delays)>5 && Math.max(...info.delays)<52);
+  for (let i=1;i<info.times.length;i++) assert.ok(Math.abs(info.times[i]-info.times[i-1]-7)<.01);
   await page.waitForFunction(()=>!document.querySelector('article:last-child .piece:last-child').hidden);
   const paragraph=await page.evaluate(async ()=>{
     const p=document.querySelector('article:last-child .piece');
@@ -86,9 +93,9 @@ async function check(page, width) {
       range.selectNodeContents(walk.currentNode);
       for(const rect of range.getClientRects()) y.add(Math.round((rect.top+rect.height/2-p.getBoundingClientRect().top)/parseFloat(getComputedStyle(p).lineHeight)-.5));
     }
-    return {gap:p.nextElementSibling.lineStarts[0]-p.lineStarts.at(-1)-10,lines:y.size,height:p.offsetHeight};
+    return {gap:p.nextElementSibling.lineStarts[0]-p.lineStarts.at(-1)-7,lines:y.size,height:p.offsetHeight};
   });
-  assert.ok(Math.abs(paragraph.gap-50)<.01,JSON.stringify(paragraph));
+  assert.ok(Math.abs(paragraph.gap-60)<.01,JSON.stringify(paragraph));
   assert.equal(paragraph.lines,info.times.length);
   assert.equal(paragraph.height,info.height);
   await page.waitForTimeout(380);
@@ -173,14 +180,19 @@ async function checkTuning(page) {
       return {t:Math.round(f.offset*duration+1e-4),x:m?.m41,y:m?.m42??parseFloat(f.top),alpha:+f.opacity};
     });
     const peak=pts.findIndex(p=>p.y===Math.min(...pts.map(q=>q.y)));
-    return {pts:pts.slice(0,peak+1),back:duration-pts[peak].t,at:pts[peak].t,
+    const tail=pts.slice(peak);
+    const left=tail.map(p=>p.y/tail[0].y);
+    return {early:left[Math.round((left.length-1)*.25)],late:left[Math.round((left.length-1)*.75)],
+      pts:pts.slice(0,peak+1),back:duration-pts[peak].t,at:pts[peak].t,
       settled:pts.at(-1).y===0 && pts.slice(peak).every((p,i)=>p.y>=pts[peak+Math.max(i-1,0)].y)};
   });
   const arc=await inspect('.bubble');
   assert.ok(arc.at===540 && arc.back===260 && arc.settled);
   const mid=arc.pts.find(p=>p.y<arc.pts[0].y*.55);
   const progressX=1-mid.x/arc.pts[0].x, progressY=1-mid.y/arc.pts[0].y;
-  assert.ok(progressY>progressX+.05 && progressX>0,JSON.stringify({progressX,progressY}));
+  const halfway=arc.pts.find(p=>1-p.x/arc.pts[0].x>=.5);
+  assert.ok(1-halfway.y/arc.pts[0].y<.1);
+  assert.ok(progressX>.82 && progressX>progressY+.28,JSON.stringify({progressX,progressY}));
   await sample('first',{firstReturn:970});
   const longer=await inspect('.bubble');
   assert.deepEqual(longer.pts,arc.pts);
@@ -197,6 +209,9 @@ async function checkTuning(page) {
   await sample('reply',{lineReturn:800});
   const letters=await inspect('.lineRun');
   assert.ok(letters.at===240 && letters.back===800 && letters.settled);
+  for(const trace of [arc,chase,letters]) {
+    assert.ok(trace.early<.50 && trace.late<.04,JSON.stringify([trace.early,trace.late]));
+  }
   const reply=await sample('reply');
   assert.deepEqual((await inspect('.lineRun')).pts,letters.pts);
   assert.equal(reply['line-0'],500);
@@ -238,7 +253,7 @@ async function checkTuning(page) {
   await page.waitForTimeout(600);
   assert.equal(await page.locator('.piece').count(),0);
   assert.equal(await page.locator('.bubble').count(),1);
-  console.log('PASS separate return clocks, upward arc, isolated replay',JSON.stringify({progressX,progressY}));
+  console.log('PASS ease-out return clocks, horizontal then upward arc, isolated replay',JSON.stringify({progressX,progressY}));
 }
 
 async function checkScroll(page) {
@@ -298,6 +313,146 @@ async function checkScroll(page) {
   console.log('PASS smooth follow, interrupted follow, staggered tall paragraph and reduced motion',JSON.stringify({series,manual,long}));
 }
 
+async function checkReturn(page) {
+  await page.setViewportSize({width:393,height:746});
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  const start=await page.evaluate(async()=>{
+    window.chatInsets(88,126,false);
+    window.renderChat({changes:[],order:[],sent:'',running:false,font:17});
+    await document.fonts.ready;
+    window.renderChat({changes:[{id:'new',kind:'user',text:'第一条消息'}],order:['new'],
+      sent:'new',running:true,local:true,font:17,origin:{x:39,y:662}});
+    const bubble=document.querySelector('.bubble');
+    const flight=bubble.getAnimations()[0];
+    flight.pause();
+    flight.currentTime=30;
+    const box=bubble.getBoundingClientRect();
+    return {edge:document.querySelector('#stream').getBoundingClientRect().bottom,
+      top:box.top,bottom:box.bottom,pad:document.querySelector('#space').offsetHeight};
+  });
+  assert.ok(start.edge>=start.bottom && start.top>490 && start.pad===0,JSON.stringify(start));
+  await page.reload();
+  const browse=await page.evaluate(async()=>{
+    const wait=ms=>new Promise(r=>setTimeout(r,ms));
+    const frame=(changes,order,sent='',running=false)=>window.renderChat({
+      changes,order,sent,running,local:true,detail:false,font:17,timings:{replyScroll:520}
+    });
+    const pad=()=>document.querySelector('#space').offsetHeight;
+    const send=id=>({id,kind:'user',text:'测试气泡'});
+    const short=id=>({id,kind:'assistant',text:'简短的回复。'});
+    window.chatInsets(88,100,false);
+    frame([{id:'old',kind:'assistant',text:'更早的对话。\n\n'.repeat(36)}],['old']);
+    await document.fonts.ready;
+    frame([send('u')],['old','u'],'u',true);
+    frame([short('a')],['old','u','a'],'u');
+    await wait(650);
+    const before=scrollY, gap=pad();
+    document.dispatchEvent(new Event('touchstart'));
+    document.dispatchEvent(new Event('touchmove'));
+    scrollTo(0,before-55);
+    await wait(55);
+    const first=scrollY;
+    scrollTo(0,before-gap);
+    await wait(55);
+    scrollTo(0,before-gap-350);
+    document.dispatchEvent(new Event('touchend'));
+    await wait(100);
+    return {before,first,gap,after:pad(),visible:!document.querySelector('#bottom').hidden};
+  });
+  assert.ok(browse.gap>180 && Math.abs(browse.before-browse.first-55)<2 &&
+    browse.after===0 && browse.visible,JSON.stringify(browse));
+
+  // Keyboard-only changes can arrive with unchanged safe-area / composer insets.
+  const buttons=async open=>page.evaluate(async show=>{
+    window.chatInsets(88,100,show);
+    await new Promise(r=>setTimeout(r,430));
+    const box=sel=>document.querySelector(sel).getBoundingClientRect();
+    const arrow=box('#bottom'), icon=box('#bottom span'), keyboard=box('#dismissKeyboard');
+    return {x:arrow.x+arrow.width/2,size:icon.width,hit:arrow.width,
+      key:keyboard.x+keyboard.width/2,top:keyboard.y,
+      visible:getComputedStyle(document.querySelector('#dismissKeyboard')).visibility};
+  },open);
+  const initial=await buttons(false), open=await buttons(true);
+  assert.ok(Math.abs(open.x-196.5)<1 && Math.abs(open.key-initial.x)<1 && open.hit>=44 &&
+    open.size<initial.size && open.size>=32 && open.visible==='visible',JSON.stringify({initial,open}));
+  await page.evaluate(()=>{
+    window.delivered=[];
+    window.webkit={messageHandlers:{chat:{postMessage:m=>window.delivered.push(m)}}};
+  });
+  await page.locator('#dismissKeyboard').click();
+  assert.deepEqual(await page.evaluate(()=>window.delivered),[{dismiss:true}]);
+  assert.deepEqual(await buttons(false),initial);
+  const result=await page.evaluate(async()=>{
+    const wait=ms=>new Promise(r=>setTimeout(r,ms));
+    const start=scrollY;
+    const end=()=>document.documentElement.scrollHeight-innerHeight;
+    document.querySelector('#bottom').click();
+    const same=scrollY;
+    await wait(135);
+    const mid=scrollY;
+    await wait(530);
+    const last=document.querySelector('article:last-child').getBoundingClientRect();
+    return {start,same,mid,y:scrollY,remaining:end()-scrollY,pad:document.querySelector('#space').offsetHeight,
+      visibleGap:innerHeight-last.bottom-100};
+  });
+  assert.ok(result.same===result.start && result.mid>result.start+10 && result.mid<result.y-10 &&
+    Math.abs(result.remaining)<=1 && result.pad===0 && result.visibleGap<45,JSON.stringify(result));
+  const small=await page.evaluate(async()=>{
+    const wait=ms=>new Promise(r=>setTimeout(r,ms));
+    window.renderChat({changes:[{id:'b',kind:'user',text:'短距离拖动'}],order:['old','u','a','b'],
+      local:true,sent:'b',running:false,font:17,timings:{replyScroll:340}});
+    await wait(650);
+    const before=scrollY;
+    document.dispatchEvent(new Event('touchstart'));
+    document.dispatchEvent(new Event('touchmove'));
+    scrollTo(0,before-40);
+    document.dispatchEvent(new Event('touchend'));
+    await wait(235);
+    const mid=scrollY;
+    await wait(450);
+    return {before,mid,end:scrollY,pad:document.querySelector('#space').offsetHeight};
+  });
+  assert.ok(small.before-small.mid>42 && small.mid>small.end && !small.pad,JSON.stringify(small));
+  console.log('PASS retiring landing pad, animated return, keyboard and short drag',JSON.stringify({browse,open,result,small}));
+}
+
+async function checkOverlap(page) {
+  const result=await page.evaluate(async()=>{
+    const wait=ms=>new Promise(r=>setTimeout(r,ms));
+    const history={id:'past',kind:'assistant',text:'历史内容。\n\n'.repeat(40)};
+    const timings={replyScroll:610,lineGap:65,paragraphGap:20};
+    const frame=(rows,running=true)=>window.renderChat({changes:rows,order:rows.map(r=>r.id),
+      font:17,sent:'',running,detail:false,timings});
+    const answer={id:'live',kind:'assistant',text:Array(12).fill('有节奏地继续向上移动。').join('\n')};
+    const extra={id:'later',kind:'assistant',text:'接下来的内容同步到达。'};
+    frame([history]);
+    await document.fonts.ready;
+    await wait(90);
+    const y=scrollY;
+    frame([history,answer]);
+    await wait(170);
+    const before=scrollY;
+    frame([history,answer,extra]);
+    const after=scrollY;
+    dispatchEvent(new Event('resize'));
+    await wait(90);
+    const early=scrollY;
+    const end=()=>document.documentElement.scrollHeight-innerHeight;
+    const distance=end()-y;
+    await wait(175);
+    const middle=scrollY;
+    frame([history,answer,{...extra,text:extra.text+'\n再换一行。'}],false);
+    const patched=scrollY;
+    await wait(1120);
+    return {distance,y,before,after,early,middle,patched,last:scrollY,remaining:end()-scrollY};
+  });
+  assert.ok(result.distance>300 && result.before>result.y && result.before===result.after &&
+    result.early>result.after && result.early-result.y<result.distance*.4 &&
+    result.middle>result.early && result.patched===result.middle &&
+    result.last>result.middle+80 && Math.abs(result.remaining)<=1,JSON.stringify(result));
+  console.log('PASS overlapping replies preserve pending rows and scroll progress',JSON.stringify(result));
+}
+
 (async()=>{
   const webKit=process.env.CHAT_BROWSER==='webkit';
   const browser=webKit ? await webkit.launch() : await chromium.launch({
@@ -313,7 +468,16 @@ async function checkScroll(page) {
       const page=await browser.newPage({viewport:{width,height:425},locale:'zh-CN',reducedMotion:'no-preference'});
       await page.goto(pathToFileURL(join(folder,'ChatWeb','index.html')).href);
       await check(page,width);
-      if (width===393) { await checkEdges(page); await checkTuning(page); await checkScroll(page); }
+      if (width===393) {
+        await checkEdges(page);
+        await page.reload();
+        await checkReturn(page);
+        await page.reload();
+        await checkOverlap(page);
+        await page.reload();
+        await checkTuning(page);
+        await checkScroll(page);
+      }
       await page.close();
     }
   } finally {

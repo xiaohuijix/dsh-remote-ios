@@ -25,6 +25,9 @@ body {margin:0 auto; padding:15px 20px 18px; max-width:856px; overflow-wrap:anyw
 button {background:none;border:none;color:inherit;font:inherit; padding:0; text-align:start; -webkit-tap-highlight-color:transparent;cursor:pointer}
 button:active {opacity:.55}
 #stream {overflow:clip;overflow-anchor:none}
+/* Keep the flight visible even in a one-message conversation with no pad. */
+body:not(.detail) #stream {min-height:calc(100dvh - var(--header,0px) - var(--footer,0px) - 33px)}
+body.preview:not(.detail) #stream {min-height:calc(100dvh - 13px)}
 .bubble {transform-origin:14px 20px}
 .lineRun,.piece .katex {position:relative}
 main {display:flex;flex-direction:column;gap:4px}
@@ -55,11 +58,27 @@ article {min-width:0}
 .active .summary, #running span {
   background:linear-gradient(102deg,currentColor 30%,color-mix(in srgb,currentColor 36%,var(--paper)) 49%,currentColor 68%) 100% 0/300% 100%;
   -webkit-background-clip:text;
-  background-clip:text; -webkit-text-fill-color:transparent; animation:glow var(--shimmer,2100ms) linear infinite
+  background-clip:text; -webkit-text-fill-color:transparent; animation:glow var(--shimmer,1500ms) linear infinite
 }
 @keyframes glow {to {background-position:0 0}}
-#bottom {position:fixed;right:18px;bottom:15px;z-index:2;background:var(--paper);border:1px solid var(--line);border-radius:50%;
-  font-size:21px;width:40px;height:40px;text-align:center;box-shadow:0 3px 10px #0001}
+/* Both controls keep a 44 pt hit area as the arrow contracts. */
+.floater {position:fixed;right:16px;bottom:calc(13px + var(--footer,0px));z-index:2;
+  width:44px;height:44px;display:grid;place-items:center;padding:0}
+.floater span {display:grid;place-items:center;width:40px;height:40px;border-radius:50%;
+  background:color-mix(in srgb,var(--paper) 81%,transparent);border:1px solid var(--line);
+  -webkit-backdrop-filter:blur(18px) saturate(135%);backdrop-filter:blur(18px) saturate(135%);
+  box-shadow:0 3px 12px #0002,inset 0 1px #ffffff20}
+.floater svg {width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+#dismissKeyboard svg {stroke-width:1.6}
+#dismissKeyboard {visibility:hidden;pointer-events:none;opacity:0;transform:scale(.76)}
+.keyboard #dismissKeyboard {visibility:visible;pointer-events:auto;opacity:1;transform:none}
+.keyboard #bottom {transform:translateX(calc(38px - 50vw))}
+.keyboard #bottom span {transform:scale(.85)}
+@media (prefers-reduced-motion:no-preference) {
+  #bottom,#bottom span {transition:transform .34s cubic-bezier(.22,.74,.23,1)}
+  #dismissKeyboard {transition:opacity .12s,transform .16s,visibility 0s .16s}
+  .keyboard #dismissKeyboard {transition-delay:.09s,.09s,0s}
+}
 .prose {font-family:DSHReading,'Songti SC',serif;font-size:1.03rem;line-height:1.63}
 .prose > :first-child, .piece > :first-child {margin-top:0}
 .prose > :last-child, .piece > :last-child {margin-bottom:0}
@@ -113,7 +132,6 @@ body.preview {padding:3px 17px 10px}
    graduate the blur without tinting or filtering the whole scrolling page. */
 body.hasHeader {padding-top:calc(15px + var(--header))}
 body.hasFooter {padding-bottom:calc(18px + var(--footer))}
-body.hasFooter #bottom {bottom:calc(15px + var(--footer))}
 .edge {display:none;position:fixed;inset-inline:0;z-index:1;pointer-events:none}
 .hasHeader .upper {display:block;top:0;height:calc(var(--header) + 12px);--toward:to top}
 .hasFooter .lower {display:block;bottom:0;height:calc(var(--footer) + 14px);--toward:to bottom}

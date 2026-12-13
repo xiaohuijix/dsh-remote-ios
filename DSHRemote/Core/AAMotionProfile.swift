@@ -23,24 +23,24 @@ enum AAMotionField: String, CaseIterable, Identifiable {
 
     var spec: (title: String, baseline: Int, range: ClosedRange<Int>, step: Int) {
         switch self {
-        case .speed: return ("整体速度", 75, 25...200, 5)
+        case .speed: return ("整体速度", 90, 25...200, 5)
         case .open: return ("展开", 380, 120...1500, 10)
-        case .close: return ("收起", 320, 120...1500, 10)
+        case .close: return ("收起", 400, 120...1500, 10)
         case .sendButton: return ("发送键变色", 160, 50...900, 10)
-        case .firstRise: return ("首条气泡上滑", 276, 60...1800, 1)
-        case .firstReturn: return ("首条气泡回弹", 226, 30...1500, 1)
-        case .followRise: return ("追问气泡上滑", 307, 60...1800, 1)
-        case .followReturn: return ("追问气泡回弹", 251, 30...1500, 1)
-        case .history: return ("历史消息上移", 360, 100...1800, 10)
-        case .lineRise: return ("单行淡入与上移", 162, 40...1500, 1)
-        case .lineReturn: return ("文字回弹", 158, 30...1500, 1)
+        case .firstRise: return ("首条气泡上滑", 281, 60...1800, 1)
+        case .firstReturn: return ("首条气泡回弹", 218, 30...1500, 1)
+        case .followRise: return ("追问气泡上滑", 244, 60...1800, 1)
+        case .followReturn: return ("追问气泡回弹", 263, 30...1500, 1)
+        case .history: return ("历史消息上移", 370, 100...1800, 10)
+        case .lineRise: return ("单行淡入与上移", 283, 40...1500, 1)
+        case .lineReturn: return ("文字回弹", 277, 30...1500, 1)
         case .replyScroll: return ("回复跟随滚动", 390, 100...1500, 10)
-        case .lineGap: return ("行间错开", 10, 0...300, 1)
-        case .paragraphGap: return ("段落停顿", 50, 0...1500, 5)
-        case .tableDuration: return ("表格淡入", 265, 60...1600, 5)
-        case .shimmer: return ("扫光一轮", 2100, 500...6000, 50)
-        case .disclosure: return ("思考与工具行淡入", 245, 50...1500, 5)
-        case .status: return ("鲸尾状态栏淡入", 220, 50...1500, 10)
+        case .lineGap: return ("行间错开", 7, 0...300, 1)
+        case .paragraphGap: return ("段落停顿", 60, 0...1500, 5)
+        case .tableDuration: return ("表格淡入", 360, 60...1600, 5)
+        case .shimmer: return ("扫光一轮", 1500, 500...6000, 50)
+        case .disclosure: return ("思考与工具行淡入", 220, 50...1500, 5)
+        case .status: return ("鲸尾状态栏淡入", 360, 50...1500, 10)
         }
     }
 
@@ -64,6 +64,20 @@ struct AAMotionProfile: Equatable {
     private var values: [String:Int] = [:]
 
     init() {}
+
+    // Previous versions persisted only deviations from their preset. Rebuild
+    // all phases for a customized install before applying those overrides.
+    static var previous: Self {
+        var profile = Self()
+        let old: [AAMotionField: Int] = [
+            .speed: 75, .open: 380, .close: 320, .sendButton: 160,
+            .firstRise: 276, .firstReturn: 226, .followRise: 307, .followReturn: 251, .history: 360,
+            .lineRise: 162, .lineReturn: 158, .lineGap: 10, .paragraphGap: 50,
+            .replyScroll: 390, .tableDuration: 265, .shimmer: 2100, .disclosure: 245, .status: 220
+        ]
+        for (field, value) in old { profile[field] = value }
+        return profile
+    }
 
     init(defaults: UserDefaults, backup: URL? = nil) {
         // LiveContainer and re-signed apps can have different preference domains.
@@ -90,6 +104,7 @@ struct AAMotionProfile: Equatable {
     }
 
     private mutating func load(_ stored: [String: Int]) {
+        if !stored.isEmpty && stored.count < AAMotionField.allCases.count { self = .previous }
         for field in AAMotionField.allCases {
             if let value = stored[field.rawValue] { self[field] = value }
         }
@@ -110,12 +125,14 @@ struct AAMotionProfile: Equatable {
     }
 
     func save(to defaults: UserDefaults = .standard, backup: URL? = nil) {
-        defaults.set(values, forKey: Self.key)
+        // Save the full profile so a future preset change keeps every slider.
+        let snapshot = Dictionary(uniqueKeysWithValues: AAMotionField.allCases.map { ($0.rawValue, self[$0]) })
+        defaults.set(snapshot, forKey: Self.key)
         guard let backup else { return }
         do {
             try FileManager.default.createDirectory(at: backup.deletingLastPathComponent(),
                                                     withIntermediateDirectories: true)
-            try JSONEncoder().encode(values).write(to: backup, options: .atomic)
+            try JSONEncoder().encode(snapshot).write(to: backup, options: .atomic)
         } catch {
             // Prefer the newly persisted defaults over an obsolete mirror.
             try? FileManager.default.removeItem(at: backup)
@@ -137,7 +154,7 @@ struct AAMotionProfile: Equatable {
 
     /// A reproducible preset, never including the current session or its content.
     var parameterText: String {
-        var lines = ["DSH Remote 0.8.4 · 动效参数", "整体速度 \(speedText)", "基础时长（毫秒，未除以整体速度）"]
+        var lines = ["DSH Remote 0.8.5 · 动效参数", "整体速度 \(speedText)", "基础时长（毫秒，未除以整体速度）"]
         for group in AAMotionGroup.allCases {
             let entries = group.fields.map { "\($0.spec.title) \(self[$0])" }
             lines.append("【\(group.rawValue)】" + entries.joined(separator: "，"))

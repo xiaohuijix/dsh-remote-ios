@@ -3,9 +3,9 @@
 window.ChatMotion = (() => {
   // Native sends effective milliseconds. Each phase has an independent clock.
   const base=Object.freeze({
-    firstRise:276, firstReturn:226, followRise:307, followReturn:251,
-    history:360, lineGap:10, paragraphGap:50, lineRise:162, lineReturn:158,
-    replyScroll:390, tableDuration:265, shimmer:2100, disclosure:245, status:220
+    firstRise:281, firstReturn:218, followRise:244, followReturn:263,
+    history:370, lineGap:7, paragraphGap:60, lineRise:283, lineReturn:277,
+    replyScroll:390, tableDuration:360, shimmer:1500, disclosure:220, status:360
   });
   const times={...base};
   function configure(values) {
@@ -21,16 +21,35 @@ window.ChatMotion = (() => {
   }
   const now = () => document.timeline.currentTime ?? performance.now();
 
-  // Residual distance of an underdamped spring with zero initial velocity.
-  // Its first turning point occurs at "peak", overshoot is a fraction of the trip.
-  function residual(t, peak, overshoot, duration) {
-    if (t>=peak) {
-      // Settle once; do not snap to zero mid-cycle or keep oscillating.
-      const u=Math.min(1,(t-peak)/(duration-peak));
-      return -overshoot * (1-u)**3 * (1+3*u);
+  // A single ease-out return. Its velocity is greatest just after the
+  // turning point and tapers continuously to zero at the resting position.
+  const settle = u => (1-u)**3;
+  function lineOffset(u, returning) {
+    const amount=.108, a=-Math.log(amount);
+    if (returning) return -amount*settle(u);
+    return Math.exp(-a*u)*(Math.cos(Math.PI*u)+a/Math.PI*Math.sin(Math.PI*u));
+  }
+
+  // A spatial Bezier, sampled by travelled distance so short and wide
+  // bubbles share a tempo. Leave horizontally, then turn up the right edge.
+  function sendPath(x,y,overshoot) {
+    const points=[];
+    let distance=0, index=1;
+    for (let i=0;i<=96;i++) {
+      const t=i/96, s=1-t;
+      const px=x*s*(s*s+3*.24*s*t+3*.135*t*t);
+      const py=y-(y+overshoot)*t*t*(3*.05*s+t);
+      const prev=points.at(-1);
+      if (prev) distance+=Math.hypot(px-prev.px,py-prev.py);
+      points.push({px,py,distance});
     }
-    const phase = t / peak, a = -Math.log(overshoot);
-    return Math.exp(-a * phase) * (Math.cos(Math.PI * phase) + a/Math.PI * Math.sin(Math.PI * phase));
+    return u=>{
+      const d=distance*(1-(1-u)**2*(1+1.25*u));
+      while (index<points.length-1 && points[index].distance<d) ++index;
+      const a=points[index-1], b=points[index];
+      const p=(d-a.distance)/(b.distance-a.distance);
+      return [a.px+(b.px-a.px)*p,a.py+(b.py-a.py)*p];
+    };
   }
 
   function flight(bubble, origin, initial, history, delta) {
@@ -39,17 +58,14 @@ window.ChatMotion = (() => {
     const y = Math.max(18, (origin?.y || innerHeight + 15) - rect.top - Math.min(22,rect.height/2));
     const up=initial ? times.firstRise : times.followRise;
     const back=initial ? times.firstReturn : times.followReturn;
-    const amount=Math.min(initial ? .019 : .015,(initial ? 6.4 : 5.2)/y);
-    // Move up first. The lateral component trails the rise so the arc bows
-    // above the straight path, then comes to rest directly over its target.
-    const frames=phases(up,back,48,24,(u,returning)=>{
-      const offsetY=returning ? residual(1+u,1,amount,2) : residual(u,1,amount,2);
-      const progress=returning ? 1 : (1-offsetY)/(1+amount);
-      const left=(1-progress)*(1+.48*progress);
-      const opacity=returning ? 1 : 1-Math.max(0,1-u/.32)**2;
+    const overshoot=Math.min(y*(initial ? .019 : .015),initial ? 6.4 : 5.2);
+    const path=sendPath(x,y,overshoot);
+    const frames=phases(up,back,60,24,(u,returning)=>{
+      const [dx,dy]=returning ? [0,-overshoot*settle(u)] : path(u);
+      const scale=returning ? 1 : 1-.045*(1-u)**3;
       return {
-        transform:'translate3d('+x*left+'px,'+y*offsetY+'px,0) scale('+(1-.045*left)+')',
-        opacity
+        transform:'translate3d('+dx+'px,'+dy+'px,0) scale('+scale+')',
+        opacity:returning ? 1 : 1-Math.max(0,1-u/.16)**2
       };
     });
     bubble.animate(frames,{duration:up+back,easing:'linear',id:'outgoing'});
@@ -133,7 +149,7 @@ window.ChatMotion = (() => {
     if (cachedRise?.up===up && cachedRise.back===back) return cachedRise;
     function make(inline) {
       return phases(up,back,20,14,(u,returning)=>{
-        const y=13.5*residual(returning ? 1+u : u,1,.108,2);
+        const y=13.5*lineOffset(u,returning);
         // The fade and the left-to-right stagger have no dependence on the
         // return speed. A long return never leaves a line half transparent.
         const opacity=returning ? 1 : (1-(1+5*u)*Math.exp(-5*u))/(1-6*Math.exp(-5));
@@ -180,6 +196,23 @@ window.ChatMotion = (() => {
     return units;
   }
 
+  // More than one paragraph (or a tool followed by text) can be revealing
+  // at once. Never let arrival of a new tail unlock earlier, unshown lines.
+  const pendingLines=new Set();
+  function unrevealed(time) {
+    let height=0;
+    for (const part of pendingLines) {
+      const starts=part.lineStarts;
+      if (!part.isConnected || starts.at(-1)<=time) {
+        pendingLines.delete(part);
+        continue;
+      }
+      while (starts[part.cursor+1]<=time) ++part.cursor;
+      height+=part.cursor<0 ? part.fullHeight : part.revealTail[part.cursor];
+    }
+    return height;
+  }
+
   function reveal(part, start, previous) {
     const atomic = part.matches(':has(> .table),:has(> pre),:has(> hr)');
     const table = part.firstElementChild?.classList.contains('table');
@@ -195,8 +228,11 @@ window.ChatMotion = (() => {
     part.lineStarts = starts;
     // Measure once before inserting animated spans. The scroll target only
     // includes lines that have begun appearing, not the whole future answer.
-    if (lines.length>1 && starts.at(-1)>time) {
-      const last=lines.at(-1).bottom;
+    if (starts.at(-1)>time) {
+      part.cursor=-1;
+      part.fullHeight=part.offsetHeight;
+      pendingLines.add(part);
+      const last=lines.at(-1)?.bottom;
       part.revealTail=lines.map(line=>Math.max(0,last-line.bottom));
     }
     // Paragraph pause is extra silence on the normal line cadence.
@@ -261,5 +297,5 @@ window.ChatMotion = (() => {
     }
   }
 
-  return {flight,drain,configure,times};
+  return {flight,drain,configure,times,unrevealed};
 })();

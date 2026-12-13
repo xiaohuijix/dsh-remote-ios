@@ -207,7 +207,9 @@
 
   let pinned=null, follow=true, started=null, timer, lastSent=null, first=true;
   let landing=0, resizeFrame=0, topInset=0, bottomInset=0;
-  window.chatInsets=(top,bottom)=>{
+  document.querySelector('#dismissKeyboard').onclick=()=>post({dismiss:true});
+  window.chatInsets=(top,bottom,keyboard=false)=>{
+    document.body.classList.toggle('keyboard',keyboard);
     const nextTop=Math.max(0,Number(top)||0), nextBottom=Math.max(0,Number(bottom)||0);
     if (nextTop===topInset && nextBottom===bottomInset) return;
     if (pinned) landing+=nextTop-topInset;
@@ -220,11 +222,23 @@
     body.classList.toggle('hasFooter',bottomInset>0);
     resize();
   };
-  // One follow animation for all incoming chunks. Each increase in the
-  // visible bottom adds a decelerating movement, never a jump to scrollHeight.
-  let followFrame=0, journey=null;
+  // The bottom of the conversation never includes the temporary landing pad.
+  // A manual scroll retires the pin. Keep only enough pad to avoid WebKit
+  // clamping the viewport while the reader is still inside that space.
+  let rawEnd=0, floor=0, followFrame=0, journey=null, releaseTimer=0, touching=false;
+  const realEnd=()=>Math.max(0,Math.round(rawEnd));
+  function setSpace(y) {
+    const height=(y>realEnd() ? y-rawEnd : 0)+'px';
+    if (space.style.height!==height) space.style.height=height;
+  }
+  function trimSpace() {
+    // Rubber-banding past the natural bottom must never create a new pad.
+    const height=parseFloat(space.style.height);
+    if (height>0) setSpace(Math.min(scrollY,rawEnd+height));
+  }
   function stopJourney() {
     if (followFrame) cancelAnimationFrame(followFrame);
+    clearTimeout(releaseTimer);
     followFrame=0;
     journey=null;
   }
@@ -232,58 +246,68 @@
     followFrame=0;
     if (!follow || !journey) return;
     const j=journey;
-    if (reduced()) { stopJourney(); scrollTo(0,j.bottom); return; }
-    let hidden=0;
-    if (j.part) {
-      const starts=j.part.lineStarts;
-      while (j.line+1<starts.length && starts[j.line+1]<=now) ++j.line;
-      hidden=j.part.revealTail[j.line] || 0;
-      if (j.line+1>=starts.length) j.part=null;
+    const hidden=ChatMotion.unrevealed(now);
+    const target=Math.max(floor,Math.round(rawEnd-hidden),0);
+    if (reduced()) {
+      stopJourney();
+      setSpace(floor);
+      scrollTo(0,Math.max(floor,realEnd()));
+      return;
     }
-    const target=Math.max(0,j.bottom-hidden);
-    if (target>j.goal) {
+    // Each new line contributes only its own distance. Preserve the clock
+    // and velocity of every earlier movement across streaming DOM patches.
+    if (target!==j.goal) {
       j.steps.push({at:now,dist:target-j.goal,duration:ChatMotion.times.replyScroll});
       j.goal=target;
     }
     let remaining=0;
-    while (j.steps.length && now-j.steps[0].at>=j.steps[0].duration) j.steps.shift();
-    for (const step of j.steps) {
-      const p=Math.min(1,Math.max(0,(now-step.at)/step.duration));
-      remaining+=step.dist*(1-p)**3;
+    j.steps=j.steps.filter(step=>{
+      const p=Math.max(0,(now-step.at)/step.duration);
+      if (p>=1) return false;
+      // Zero speed at both ends and maximum speed at 1/4 duration. Overlap
+      // becomes continuous travel, without a velocity spike on each arrival.
+      remaining+=step.dist*(1-p)**4*(1+4*p);
+      return true;
+    });
+    const next=Math.max(0,j.goal-remaining);
+    if (j.holding) {
+      setSpace(Math.max(floor,next));
+      j.holding=next>Math.max(floor,realEnd());
     }
-    const next=Math.min(j.bottom,j.goal-remaining);
-    if (next>=scrollY+.35 || !j.steps.length && !j.part) scrollTo(0,next);
-    if (j.steps.length || j.part) followFrame=requestAnimationFrame(advanceFollow);
-    else journey=null;
+    if (Math.abs(next-scrollY)>=.35 || !j.steps.length) scrollTo(0,next);
+    if (j.steps.length || hidden>0) followFrame=requestAnimationFrame(advanceFollow);
+    else {
+      journey=null;
+      setSpace(floor);
+    }
   }
-  function followBottom(animate) {
-    const end=Math.max(0,document.documentElement.scrollHeight-innerHeight);
-    if (!animate || reduced() || end<=scrollY) {
+  function layout(animate=false,previousY=scrollY) {
+    if (document.body.classList.contains('detail')) return;
+    if (!pinned?.isConnected) pinned=null;
+    const padding=parseFloat(getComputedStyle(document.body).paddingBottom);
+    rawEnd=space.getBoundingClientRect().top+scrollY+padding-innerHeight;
+    floor=pinned ? Math.max(0,Math.round(pinned.getBoundingClientRect().top+scrollY-landing)) : 0;
+    if (!follow) {
+      ChatMotion.unrevealed(performance.now());
+      trimSpace();
+      bottom.hidden=realEnd()-scrollY<4;
+      return;
+    }
+    bottom.hidden=true;
+    const end=Math.max(floor,realEnd());
+    if ((!animate && !journey) || reduced()) {
       stopJourney();
+      setSpace(floor);
       scrollTo(0,end);
       return;
     }
-    let tail=root.lastElementChild?.lastElementChild;
-    while (tail?.hidden) tail=tail.previousElementSibling;
-    if (!journey) journey={goal:scrollY,steps:[]};
-    journey.bottom=end;
-    journey.part=tail?.revealTail ? tail : null;
-    journey.line=0;
+    // Keep the old viewport valid even when the running indicator disappears
+    // or the keyboard is dismissed during a move.
+    if (!journey) journey={goal:previousY,steps:[]};
+    journey.holding=previousY>end;
+    setSpace(journey.holding ? previousY : floor);
+    if (journey.holding && scrollY<previousY) scrollTo(0,previousY);
     if (!followFrame) advanceFollow(document.timeline.currentTime??performance.now());
-  }
-  function layout(animate=false) {
-    if (document.body.classList.contains('detail')) return;
-    if (!pinned?.isConnected) pinned=null;
-    // Keep one landing coordinate while UIKit dismisses the keyboard.
-    const pad=pinned ? Math.max(0,innerHeight-bottomInset-landing-
-      space.getBoundingClientRect().top+
-      pinned.getBoundingClientRect().top-18) : 0;
-    const height=pad+'px';
-    if (space.style.height!==height) space.style.height=height;
-    // While the spacer absorbs all growth, preserve the bubble's landing
-    // immediately (WebKit clamps scrollY when the running label disappears).
-    if (follow) followBottom(pad<=0 && (animate || !!journey));
-    bottom.hidden=follow || document.documentElement.scrollHeight-scrollY-innerHeight < 60;
   }
   function resize() {
     if (resizeFrame) return;
@@ -301,6 +325,12 @@
         if (box.bottom+delta<0) break;
         if (box.top<innerHeight) history.push(prev);
       }
+    }
+    // The input itself is under glass and outside the clipped stream.
+    // Bring the start just above its edge so the horizontal leg is visible.
+    if (bottomInset>0) {
+      const y=innerHeight-bottomInset-42;
+      origin={x:origin?.x,y:Math.min(origin?.y || y,y)};
     }
     ChatMotion.flight(el.firstElementChild,origin,!el.previousElementSibling,history,delta);
   }
@@ -355,7 +385,7 @@
       pinned=sent;
       follow=true;
     }
-    if (dirty || launch) layout(!first && !launch);
+    if (dirty || launch) layout(!first && !launch,oldY);
     if (launch) fly(sent,data.origin,oldY);
     first=false;
   };
@@ -395,20 +425,48 @@
   };
   addEventListener('resize',resize);
   document.fonts.ready.then(()=>layout());
-  function interruptFollow() {
-    follow=false;
+  let manualY=0;
+  function returnToLatest() {
     stopJourney();
-    bottom.hidden=document.documentElement.scrollHeight-scrollY-innerHeight<4;
+    pinned=null;
+    follow=true;
+    layout(true);
+  }
+  function releaseAfterScroll() {
+    clearTimeout(releaseTimer);
+    if (touching || follow || realEnd()-scrollY>=4) return;
+    // A short drag can finish inside the old landing space. Let momentum
+    // finish before easing back to the last real line.
+    releaseTimer=setTimeout(returnToLatest,140);
+  }
+  function interruptFollow(event) {
+    if (document.body.classList.contains('detail') || event.type==='wheel' && !event.deltaY) return;
+    stopJourney();
+    pinned=null;
+    floor=0;
+    follow=false;
+    manualY=scrollY;
+    bottom.hidden=realEnd()-scrollY<4;
+    releaseAfterScroll();
+  }
+  document.addEventListener('touchstart',()=>{touching=true;clearTimeout(releaseTimer)},{passive:true});
+  for (const type of ['touchend','touchcancel']) {
+    document.addEventListener(type,()=>{touching=false;releaseAfterScroll()},{passive:true});
   }
   document.addEventListener('touchmove',interruptFollow,{passive:true});
   document.addEventListener('wheel',interruptFollow,{passive:true});
   document.addEventListener('scroll',()=>{
-    if (!document.body.classList.contains('detail')) {
-      if (!follow) follow=document.documentElement.scrollHeight-scrollY-innerHeight<4;
-      bottom.hidden=follow;
-    }
+    if (follow || document.body.classList.contains('detail')) return;
+    const distance=realEnd()-scrollY;
+    trimSpace();
+    // A fling toward older history may cross the real end on the way
+    // through the spacer. Resume only when travelling toward newer messages.
+    if (distance>=-1 && distance<4 && scrollY>manualY) follow=true;
+    manualY=scrollY;
+    bottom.hidden=distance<4;
+    releaseAfterScroll();
   },{passive:true});
-  bottom.onclick=()=>{follow=true;layout(true)};
+  bottom.onclick=returnToLatest;
   document.addEventListener('click',event=>{
     if (!event.target.closest('button,a') && !getSelection()?.toString()) post({dismiss:true});
   });

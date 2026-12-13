@@ -7,6 +7,7 @@ struct AAChatView: View {
     @State private var sendOrigin = CGPoint.zero
     @State private var attachments: [AAUpload] = []
     @FocusState private var focused: Bool
+    @State private var keyboardVisible = false
     @State private var sheet: ChatSheet?
     @State private var restoreFocus = false
     @State private var composerHeight: CGFloat = 67
@@ -73,6 +74,12 @@ struct AAChatView: View {
             do { try await Task.sleep(for: .milliseconds(700)) } catch { return }
             if needsSendRefresh { await model.recheckSendStatus() }
         }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+            keyboardVisible = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            keyboardVisible = false
+        }
         .onDisappear { model.stop() }
         .sheet(item: $sheet, onDismiss: {
             motion = AAMotionPreferences.shared.profile
@@ -128,7 +135,8 @@ struct AAChatView: View {
     private func timeline(top: CGFloat, bottom: CGFloat) -> some View {
         AAChatDocument(rows: model.timeline.rows, loaded: model.ready, running: model.session.isRunning || model.sending,
                        sent: model.lastSendID, origin: CGPoint(x: sendOrigin.x, y: sendOrigin.y + top),
-                       motion: motion, topInset: top, bottomInset: bottom, onOpen: { id in
+                       motion: motion, topInset: top, bottomInset: bottom,
+                       keyboard: focused && keyboardVisible, onOpen: { id in
             focused = false
             sheet = .detail(id)
         }, onDismissKeyboard: { focused = false })

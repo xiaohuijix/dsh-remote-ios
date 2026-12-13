@@ -238,9 +238,10 @@ struct AAMotionSettings: View {
     private var resetMenu: some View {
         Menu {
             Button("重置当前分组") { profile.reset(group) }
-            Button("恢复慢速默认值（0.75×）") { profile = AAMotionProfile() }
+            Button("恢复推荐参数（0.90×）") { profile = AAMotionProfile() }
+            Button("恢复 0.8.4 默认参数（0.75×）") { profile = .previous }
             Button("恢复 0.8.1 时长参数") {
-                var original = AAMotionProfile()
+                var original = AAMotionProfile.previous
                 original[.speed] = 100
                 profile = original
             }
