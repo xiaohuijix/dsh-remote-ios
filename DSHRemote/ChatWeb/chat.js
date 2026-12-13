@@ -353,6 +353,16 @@
     const tick=()=>running.lastElementChild.textContent='深度求索中，用时 '+Math.max(1,Math.floor((Date.now()-started)/1000))+' 秒 …';
     tick();timer=setInterval(tick,1000);
   }
+  // Native control surface: the floating jump-to-latest button lives in
+  // SwiftUI now, so expose one entry point the host can call.
+  window.chatJump = () => {
+    stopJourney();
+    follow = true;
+    pinned = null;
+    setSpace(0);
+    scrollTo(0, Math.max(floor, realEnd()));
+    bottom.hidden = true;
+  };
   window.renderChat = data => {
     ChatMotion.configure(data.timings);
     if (document.documentElement.style.fontSize!==data.font+'px') document.documentElement.style.fontSize=data.font+'px';

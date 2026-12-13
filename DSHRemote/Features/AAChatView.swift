@@ -11,6 +11,7 @@ struct AAChatView: View {
     @State private var sheet: ChatSheet?
     @State private var restoreFocus = false
     @State private var composerHeight: CGFloat = 67
+    @State private var jumpRequest = 0
     @Environment(\.colorScheme) private var scheme
 
     private enum ChatSheet: Identifiable {
@@ -136,10 +137,26 @@ struct AAChatView: View {
         AAChatDocument(rows: model.timeline.rows, loaded: model.ready, running: model.session.isRunning || model.sending,
                        sent: model.lastSendID, origin: CGPoint(x: sendOrigin.x, y: sendOrigin.y + top),
                        motion: motion, topInset: top, bottomInset: bottom,
-                       keyboard: focused && keyboardVisible, onOpen: { id in
+                       keyboard: focused && keyboardVisible, jumpRequest: jumpRequest, onOpen: { id in
             focused = false
             sheet = .detail(id)
         }, onDismissKeyboard: { focused = false })
+        .overlay(alignment: .bottomTrailing) {
+            VStack(spacing: 10) {
+                if keyboardVisible {
+                    floatingButton("keyboard.chevron.compact.down", "收起键盘") {
+                        focused = false
+                    }
+                    .transition(.scale.combined(with: .opacity))
+                }
+                floatingButton("arrow.down", "回到最新") {
+                    jumpRequest += 1
+                }
+            }
+            .padding(.trailing, 16)
+            .padding(.bottom, bottom + 12)
+            .animation(.snappy(duration: 0.22), value: keyboardVisible)
+        }
         .overlay {
             if !model.ready && model.loading {
                 ProgressView()
@@ -152,6 +169,19 @@ struct AAChatView: View {
                     .allowsHitTesting(false)
             }
         }
+    }
+
+    /// 原生玻璃浮动按钮，替代原先 Web 层的 #bottom / #dismissKeyboard。
+    private func floatingButton(_ systemName: String, _ label: String,
+                                action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 16, weight: .semibold))
+                .frame(width: 40, height: 40)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .modifier(FloatingGlassCapsule())
     }
 
     private var inputArea: some View {
@@ -356,6 +386,21 @@ private struct AAUsageSheet: View {
             }
             .monospacedDigit()
             .padding(24)
+        }
+    }
+}
+
+
+/// iOS 26 原生液态玻璃；低版本退回带高光的毛玻璃圆。
+private struct FloatingGlassCapsule: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.glassEffect(.regular.interactive(), in: Circle())
+        } else {
+            content
+                .background(.ultraThinMaterial, in: Circle())
+                .overlay(Circle().strokeBorder(.white.opacity(0.22), lineWidth: 0.8))
+                .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
         }
     }
 }

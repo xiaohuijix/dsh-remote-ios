@@ -61,7 +61,8 @@ article {min-width:0}
   background-clip:text; -webkit-text-fill-color:transparent; animation:glow var(--shimmer,1500ms) linear infinite
 }
 @keyframes glow {to {background-position:0 0}}
-/* Both controls keep a 44 pt hit area as the arrow contracts. */
+/* Both controls keep a 44 pt hit area as the arrow contracts.
+   The native SwiftUI overlay owns these two now, so hide the web twins. */
 .floater {position:fixed;right:16px;bottom:calc(13px + var(--footer,0px));z-index:2;
   width:44px;height:44px;display:grid;place-items:center;padding:0}
 .floater span {display:grid;place-items:center;width:40px;height:40px;border-radius:50%;
@@ -159,3 +160,7 @@ body.hasFooter {padding-bottom:calc(18px + var(--footer))}
   .edge::after {backdrop-filter:none;-webkit-backdrop-filter:none;background:var(--paper);
     mask-image:linear-gradient(var(--toward), transparent,#000 18%)}
 }
+
+/* The two floating controls are native SwiftUI now; keep only their layout
+   hooks in the document so nothing renders twice. */
+#bottom, #dismissKeyboard {display:none !important}

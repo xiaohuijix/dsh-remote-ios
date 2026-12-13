@@ -16,6 +16,7 @@ struct AAChatDocument: UIViewRepresentable {
     var preview: String?
     var replay: Int
     var detail = false
+    var jumpRequest = 0
     var onOpen: (String) -> Void = { _ in }
     var onDismissKeyboard: () -> Void = {}
     @ScaledMetric(relativeTo: .body) private var pointSize: CGFloat = 17
@@ -23,7 +24,7 @@ struct AAChatDocument: UIViewRepresentable {
     init(rows: [AAChatRow], loaded: Bool = true, running: Bool = false, sent: String? = nil,
          origin: CGPoint = .zero, motion: AAMotionProfile = AAMotionProfile(),
          topInset: CGFloat = 0, bottomInset: CGFloat = 0, keyboard: Bool = false,
-         preview: String? = nil, replay: Int = 0, detail: Bool = false,
+         preview: String? = nil, replay: Int = 0, detail: Bool = false, jumpRequest: Int = 0,
          onOpen: @escaping (String) -> Void = { _ in }, onDismissKeyboard: @escaping () -> Void = {}) {
         self.rows = rows
         self.loaded = loaded
@@ -37,6 +38,7 @@ struct AAChatDocument: UIViewRepresentable {
         self.preview = preview
         self.replay = replay
         self.detail = detail
+        self.jumpRequest = jumpRequest
         self.onOpen = onOpen
         self.onDismissKeyboard = onDismissKeyboard
     }
@@ -83,6 +85,7 @@ struct AAChatDocument: UIViewRepresentable {
         private var previousMotion: AAMotionProfile?
         private var previousScene: String?
         private var previousReplay = -1
+        private var previousJump = 0
         private var queued = false
 
         init(_ parent: AAChatDocument) { self.parent = parent }
@@ -146,6 +149,10 @@ struct AAChatDocument: UIViewRepresentable {
                 guard previousReplay != parent.replay || previousScene != preview || previousMotion != parent.motion else { return }
                 previousScene = preview
                 previousReplay = parent.replay
+                if parent.jumpRequest != previousJump {
+                    previousJump = parent.jumpRequest
+                    web.evaluateJavaScript("window.chatJump && window.chatJump()")
+                }
                 previousMotion = parent.motion
                 web.callAsyncJavaScript("window.previewChat(scene, timings)",
                                         arguments: ["scene": preview, "timings": parent.motion.webTimes],
