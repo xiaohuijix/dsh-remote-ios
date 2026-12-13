@@ -1,249 +1,216 @@
 import SwiftUI
 import PhotosUI
-import UIKit
+import UniformTypeIdentifiers
 
-/// Claude 风格输入区。
-/// 折叠：单行 + 发送按钮；聚焦展开：多行 + 附件/模型/上下文。
 struct AAChatComposer: View {
     @Binding var draft: String
-    @Binding var attachments: [AAChatAttachment]
-    var modelLabel: String
-    var effortLabel: String
-    var permissionLabel: String
-    var tokenCount: Int?
-    var isSending: Bool
-    var canSend: Bool
-    var onSend: () -> Void
-    var onPickPhoto: () -> Void
+    @Binding var files: [AAUpload]
+    let focused: FocusState<Bool>.Binding
+    let runtime: AARuntime
+    let canSend: Bool
+    let onSend: () -> Void
+    let showModels: () -> Void
+    let showUsage: () -> Void
 
-    @State private var expanded = false
-    @State private var showPlusMenu = false
     @State private var showPhotoPicker = false
     @State private var showFilePicker = false
     @State private var showCamera = false
     @State private var pickerItems: [PhotosPickerItem] = []
-    @FocusState private var focused: Bool
+    @State private var fileError: String?
+    @State private var loadingFiles = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var scheme
 
-    private var hasText: Bool {
-        !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty
+    private var expanded: Bool { focused.wrappedValue || !files.isEmpty }
+    private var enabled: Bool {
+        canSend && !loadingFiles && (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !files.isEmpty)
+    }
+    private var capsule: RoundedRectangle {
+        RoundedRectangle(cornerRadius: expanded ? 25 : 29, style: .continuous)
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if !attachments.isEmpty {
-                attachmentStrip
-                    .padding(.horizontal, 16)
-                    .padding(.top, 10)
-            }
-
-            // 输入行：发送按钮始终在右上
-            HStack(alignment: .top, spacing: 10) {
+        VStack(spacing: 0) {
+            if !files.isEmpty { attachmentStrip }
+            HStack(alignment: .top, spacing: 6) {
                 TextField("向 DSH 提问", text: $draft, axis: .vertical)
-                    .focused($focused)
-                    .lineLimit(expanded ? 2...8 : 1...1)
                     .font(.body)
-                    .padding(.top, 1)
-
+                    .focused(focused)
+                    .textFieldStyle(.plain)
+                    .lineLimit(expanded ? 1...7 : 1...1)
+                    .padding(.vertical, 10)
+                    .padding(.leading, expanded ? 9 : 46)
+                    .frame(minHeight: 44, alignment: .leading)
                 sendButton
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 13)
-            .padding(.bottom, expanded ? 10 : 13)
-
-            // 展开时才出现的工具栏
             if expanded {
-                HStack(spacing: 10) {
-                    plusButton
-                    modelChip
+                HStack(spacing: 6) {
+                    modelButton.layoutPriority(0)
                     Spacer(minLength: 0)
-                    if let tokenCount {
-                        tokenBadge(tokenCount)
-                    }
+                    usageButton.layoutPriority(1)
                 }
-                .padding(.horizontal, 14)
-                .padding(.bottom, 11)
-                .transition(.opacity.combined(with: .move(edge: .top)))
+                .frame(minHeight: 44)
+                .padding(.leading, 46)
+                .padding(.trailing, 6)
+                .transition(.asymmetric(insertion: .offset(x: 0, y: -7).combined(with: .opacity),
+                                        removal: .opacity))
             }
         }
+        .overlay(alignment: .bottomLeading) { plus }
+        .padding(.vertical, expanded ? 6 : 7)
+        .padding(.horizontal, 7)
         .background {
-            RoundedRectangle(cornerRadius: 26, style: .continuous)
-                .fill(.regularMaterial)
+            capsule.fill(scheme == .dark ? Color(white: 0.135) : .white)
+                .shadow(color: .black.opacity(scheme == .dark ? 0.22 : 0.055), radius: 12, y: 3)
         }
-        .overlay {
-            RoundedRectangle(cornerRadius: 26, style: .continuous)
-                .strokeBorder(.white.opacity(0.12), lineWidth: 0.8)
-        }
-        .shadow(color: .black.opacity(0.16), radius: 16, y: 6)
-        .onChange(of: focused) { _, isFocused in
-            withAnimation(.snappy(duration: 0.26, extraBounce: 0.04)) {
-                expanded = isFocused
-            }
-        }
+        .overlay { capsule.strokeBorder(Color.primary.opacity(0.105), lineWidth: 0.75) }
+        .contentShape(capsule)
+        .padding(.horizontal, expanded ? 8 : 15)
+        .padding(.bottom, expanded ? 5 : 9)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.33, extraBounce: 0.025), value: expanded)
+        .photosPicker(isPresented: $showPhotoPicker, selection: $pickerItems, maxSelectionCount: 4, matching: .images)
         .onChange(of: pickerItems) { _, items in
-            Task { await loadPicked(items) }
-        }
-        .confirmationDialog("添加内容", isPresented: $showPlusMenu, titleVisibility: .hidden) {
-            Button("拍照") { showCamera = true }
-            Button("照片") { showPhotoPicker = true }
-            Button("文件") { showFilePicker = true }
-            Button("取消", role: .cancel) {}
-        }
-        .photosPicker(isPresented: $showPhotoPicker, selection: $pickerItems, maxSelectionCount: 4)
-        .fileImporter(
-            isPresented: $showFilePicker,
-            allowedContentTypes: [.item],
-            allowsMultipleSelection: true
-        ) { result in
-            if case let .success(urls) = result {
-                for url in urls {
-                    if let data = try? Data(contentsOf: url), let image = UIImage(data: data) {
-                        attachments.append(AAChatAttachment(image: image))
-                    }
+            guard !items.isEmpty else { return }
+            loadingFiles = true
+            Task {
+                defer { pickerItems = []; loadingFiles = false }
+                for item in items {
+                    if let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data) {
+                        addPhoto(image)
+                    } else { fileError = "无法读取照片" }
                 }
             }
         }
-        .sheet(isPresented: $showCamera) {
-            CameraPicker { image in
-                attachments.append(AAChatAttachment(image: image))
+        .fileImporter(isPresented: $showFilePicker, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+            guard case let .success(urls) = result else { return }
+            loadingFiles = true
+            Task {
+                defer { loadingFiles = false }
+                for url in urls {
+                    do {
+                        let file = try await Self.readFile(url)
+                        files.append(file)
+                    } catch { fileError = error.localizedDescription }
+                }
             }
         }
+        .sheet(isPresented: $showCamera) { CameraPicker(onImage: addPhoto) }
+        .alert("附件", isPresented: Binding(get: { fileError != nil }, set: { if !$0 { fileError = nil } })) {
+            Button("好") {}
+        } message: { Text(fileError ?? "") }
     }
-
-    // MARK: - 发送按钮
 
     private var sendButton: some View {
         Button(action: onSend) {
-            ZStack {
-                if isSending {
-                    ProgressView().controlSize(.small).tint(.white)
-                } else {
-                    Image(systemName: "arrow.up")
-                        .font(.system(size: 15, weight: .bold))
-                        .foregroundStyle(hasText ? Color.white : Color(.systemGray3))
-                }
+            Image(systemName: "arrow.up")
+                .font(.system(size: 20, weight: .semibold))
+                .foregroundStyle(enabled && scheme == .dark ? Color.black : Color.white)
+                .frame(width: 44, height: 36)
+                .background(enabled ? Color.primary : Color(uiColor: .systemGray3), in: Capsule())
+                .frame(width: 46, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .accessibilityLabel("发送")
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: enabled)
+    }
+
+    private var plus: some View {
+        Menu {
+            if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                Button("拍照", systemImage: "camera") { showCamera = true }
             }
-            .frame(width: 34, height: 34)
-            .background(Circle().fill(hasText ? Color.black : Color(.systemGray5)))
+            Button("照片", systemImage: "photo") { showPhotoPicker = true }
+            Button("文件", systemImage: "folder") { showFilePicker = true }
+        } label: {
+            ZStack {
+                Circle().fill(Color.primary.opacity(expanded ? 0.052 : 0)).frame(width: 36, height: 36)
+                if loadingFiles { ProgressView() }
+                else { Image(systemName: "plus").font(.system(size: 20, weight: .regular)) }
+            }
+            .foregroundStyle(.primary)
+            .frame(width: 44, height: 44)
             .contentShape(Circle())
         }
-        .buttonStyle(.plain)
-        .disabled(!canSend)
-        .animation(.snappy(duration: 0.16), value: hasText)
+        .accessibilityLabel("添加附件")
+        .disabled(loadingFiles)
     }
 
-    // MARK: - 加号
-
-    private var plusButton: some View {
-        Button {
-            showPlusMenu = true
-        } label: {
-            Image(systemName: "plus")
-                .font(.system(size: 17, weight: .medium))
-                .frame(width: 34, height: 34)
-                .background(.quaternary.opacity(0.4), in: Circle())
+    private var modelButton: some View {
+        Button(action: showModels) {
+            HStack(spacing: 5) {
+                Text(runtime.title).fontWeight(.medium).truncationMode(.middle)
+                if let effort = runtime.effort {
+                    Text(effort).foregroundStyle(.secondary).layoutPriority(1)
+                }
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
+            }
+            .font(.subheadline)
+            .lineLimit(1)
+            .minimumScaleFactor(0.78)
+            .padding(.horizontal, 12).frame(minHeight: 36)
+            .background(Color.primary.opacity(0.052), in: Capsule())
         }
         .buttonStyle(.plain)
+        .accessibilityHint("选择模型和思考强度")
     }
 
-    // MARK: - 模型胶囊
-
-    private var modelChip: some View {
-        HStack(spacing: 5) {
-            Text(modelLabel)
-                .font(.subheadline.weight(.medium))
-            Text("·")
-                .foregroundStyle(.tertiary)
-            Text(effortLabel)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-            Text("·")
-                .foregroundStyle(.tertiary)
-            Text(permissionLabel)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
+    private var usageButton: some View {
+        Button(action: showUsage) {
+            VStack(alignment: .trailing, spacing: 3) {
+                HStack(spacing: 4) {
+                    ZStack {
+                        Circle().stroke(Color.secondary.opacity(0.23), lineWidth: 1.6)
+                        Circle().trim(from: 0, to: CGFloat(max(0, min(1, runtime.fraction ?? 0))))
+                            .stroke(style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
+                            .rotationEffect(.degrees(-90))
+                    }.frame(width: 10, height: 10)
+                    Text("上下文 " + (runtime.fraction?.formatted(.percent.precision(.fractionLength(0))) ?? "—"))
+                }
+                Text("共 " + (runtime.total.map { $0.formatted(.number.notation(.compactName).precision(.fractionLength(0...1))) } ?? "—") + " tok")
+            }
+            .font(.caption2.monospacedDigit()).lineLimit(1)
+            .foregroundStyle(.secondary).frame(minHeight: 44)
         }
-        .lineLimit(1)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 7)
-        .background(.quaternary.opacity(0.45), in: Capsule())
+        .buttonStyle(.plain)
+        .accessibilityHint("查看用量明细")
     }
-
-    // MARK: - token 数
-
-    private func tokenBadge(_ count: Int) -> some View {
-        Text(formatTokens(count))
-            .font(.caption2.monospacedDigit())
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 5)
-            .background(.quaternary.opacity(0.3), in: Capsule())
-    }
-
-    private func formatTokens(_ count: Int) -> String {
-        if count >= 1_000_000 {
-            return String(format: "%.1fM tok", Double(count) / 1_000_000)
-        }
-        if count >= 1_000 {
-            return String(format: "%.1fk tok", Double(count) / 1_000)
-        }
-        return "\(count) tok"
-    }
-
-    // MARK: - 附件
 
     private var attachmentStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(attachments) { attachment in
-                    ZStack(alignment: .topTrailing) {
-                        Group {
-                            if let image = attachment.image {
-                                Image(uiImage: image)
-                                    .resizable()
-                                    .scaledToFill()
-                            } else {
-                                Image(systemName: "doc")
-                                    .font(.title3)
-                                    .foregroundStyle(.secondary)
-                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                    .background(.quaternary.opacity(0.4))
-                            }
+            HStack(spacing: 10) {
+                ForEach(files) { file in
+                    HStack(spacing: 6) {
+                        if file.mime.hasPrefix("image/"), let image = UIImage(data: file.data) {
+                            Image(uiImage: image).resizable().scaledToFill().frame(width: 46, height: 46)
+                                .clipShape(RoundedRectangle(cornerRadius: 10))
+                        } else {
+                            Label(file.name, systemImage: "doc").font(.caption).lineLimit(1).frame(maxWidth: 130)
                         }
-                        .frame(width: 52, height: 52)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-
-                        Button {
-                            attachments.removeAll { $0.id == attachment.id }
-                        } label: {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 8, weight: .bold))
-                                .foregroundStyle(.white)
-                                .frame(width: 16, height: 16)
-                                .background(.black.opacity(0.7), in: Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .offset(x: 5, y: -5)
+                        Button { files.removeAll { $0.id == file.id } } label: {
+                            Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                        }.accessibilityLabel("移除附件")
                     }
-                    .padding(.top, 4)
-                    .padding(.trailing, 4)
+                    .padding(5).background(.quaternary, in: RoundedRectangle(cornerRadius: 14))
                 }
-            }
+            }.padding(6)
         }
     }
 
-    private func loadPicked(_ items: [PhotosPickerItem]) async {
-        guard !items.isEmpty else { return }
-        for item in items {
-            if let data = try? await item.loadTransferable(type: Data.self),
-               let image = UIImage(data: data) {
-                await MainActor.run { attachments.append(AAChatAttachment(image: image)) }
-            }
-        }
-        await MainActor.run { pickerItems = [] }
+    private func addPhoto(_ image: UIImage) {
+        guard let data = image.jpegData(compressionQuality: 0.88) else { fileError = "无法处理照片"; return }
+        files.append(AAUpload(name: "照片-\(files.count + 1).jpg", mime: "image/jpeg", data: data))
+    }
+
+    private static func readFile(_ url: URL) async throws -> AAUpload {
+        let granted = url.startAccessingSecurityScopedResource()
+        defer { if granted { url.stopAccessingSecurityScopedResource() } }
+        let type = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType
+        return AAUpload(name: url.lastPathComponent, mime: type ?? "application/octet-stream",
+                        data: try Data(contentsOf: url, options: .mappedIfSafe))
     }
 }
-
-// MARK: - 相机
 
 struct CameraPicker: UIViewControllerRepresentable {
     var onImage: (UIImage) -> Void
@@ -284,22 +251,5 @@ struct CameraPicker: UIViewControllerRepresentable {
         func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
             dismiss()
         }
-    }
-}
-
-// MARK: - 数据类型
-
-struct AAChatAttachment: Identifiable, Equatable {
-    let id = UUID()
-    let image: UIImage?
-    let filename: String?
-
-    init(image: UIImage) {
-        self.image = image
-        self.filename = nil
-    }
-
-    static func == (lhs: AAChatAttachment, rhs: AAChatAttachment) -> Bool {
-        lhs.id == rhs.id
     }
 }

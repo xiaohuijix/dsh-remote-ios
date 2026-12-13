@@ -68,7 +68,14 @@ final class AAAppModel: ObservableObject {
 @MainActor
 final class AAChatModel: ObservableObject {
     @Published var session: AASession
-    @Published var items: [AATimelineItem] = []
+    @Published private(set) var timeline = AAConversation()
+    @Published private(set) var runtime = AARuntime()
+    @Published private(set) var changingModel = false
+    @Published private(set) var ready = false
+    @Published private(set) var lastSendID: String?
+    private var snapshotVersion = 0
+    private var latestEvent = -1
+    private var refreshTask: Task<Void, Never>?
     @Published var loading = false
     @Published var errorMessage: String?
     @Published var sending = false
@@ -87,10 +94,12 @@ final class AAChatModel: ObservableObject {
 
     func start() async {
         await loadSnapshot()
-        connect()
+        if !Task.isCancelled { connect() }
     }
 
     func stop() {
+        refreshTask?.cancel()
+        refreshTask = nil
         receiveTask?.cancel()
         receiveTask = nil
         socket?.cancel(with: .goingAway, reason: nil)
@@ -98,17 +107,65 @@ final class AAChatModel: ObservableObject {
     }
 
     func loadSnapshot() async {
+        snapshotVersion += 1
+        let version = snapshotVersion
+        let atStart = latestEvent
         loading = true
         errorMessage = nil
-        defer { loading = false }
+        defer { if version == snapshotVersion { loading = false } }
         do {
             let snapshot = try await service.snapshot(sessionId: session.id)
+            guard version == snapshotVersion, !Task.isCancelled else { return }
+            let seq = snapshot.eventCursor.flatMap { Int($0.dropFirst(4)) }
+            if latestEvent > atStart && (seq ?? -1) < latestEvent {
+                scheduleRefresh()
+                return
+            }
             session = snapshot.session
             takeover = snapshot.session.takeover
-            items = snapshot.timeline?.items ?? []
+            if let state = snapshot.state { runtime.apply(state) }
+            runtime.catalog(snapshot.catalogs?["model"])
+            if let config = snapshot.effectiveCapabilities?["capabilities"]?.arrayValue?.first(where: {
+                $0.string("capabilityId") == "runtime.config"
+            }) {
+                runtime.canConfigure = ["supported", "available", "allowed"].allSatisfy { config[$0]?.boolValue != false }
+            }
+            if let items = snapshot.timeline?.items { timeline.replace(items) }
             cursor = snapshot.eventCursor
+            latestEvent = max(latestEvent, seq ?? -1)
+            ready = true
+        } catch {
+            if version == snapshotVersion && !Task.isCancelled { errorMessage = error.localizedDescription }
+        }
+    }
+
+    private func scheduleRefresh() {
+        guard refreshTask == nil else { return }
+        refreshTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled else { return }
+            self?.refreshTask = nil
+            await self?.loadSnapshot()
+        }
+    }
+
+    func choose(_ selection: String) async -> Bool {
+        guard takeover, runtime.canConfigure, !changingModel, !session.isRunning, !sending else { return false }
+        changingModel = true
+        errorMessage = nil
+        defer { changingModel = false }
+        do {
+            let state = try await service.select(sessionId: session.id, model: selection)
+            if let state { runtime.apply(state) }
+            if state?.selections?.string("model") == nil { await loadSnapshot() }
+            guard runtime.selected == selection else {
+                errorMessage = "未收到模型切换确认，请刷新会话"
+                return false
+            }
+            return true
         } catch {
             errorMessage = error.localizedDescription
+            return false
         }
     }
 
@@ -127,29 +184,40 @@ final class AAChatModel: ObservableObject {
         }
     }
 
-    func send(_ text: String) async {
+    var canSend: Bool { ready && takeover && !sending && !changingModel && !session.isRunning }
+
+    // Insert synchronously on the tap. The HTTP upload, ACK and WS echo can arrive in any order.
+    func send(_ text: String, files: [AAUpload], failed: @escaping () -> Void) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        guard canSend, !trimmed.isEmpty || !files.isEmpty else { return }
         sending = true
         errorMessage = nil
-
-        // 乐观更新：先本地显示，动画立即开始，不等服务端返回
-        let pending = AATimelineItem.localUserMessage(text: trimmed)
-        items.append(pending)
-
-        defer { sending = false }
-        do {
-            _ = try await service.sendMessage(sessionId: session.id, content: trimmed)
-        } catch let AAServiceError.http(code, body) {
-            items.removeAll { $0.id == pending.id }
-            if code == 409 {
-                errorMessage = "会话正在运行，等这一轮结束或先点「打断」再发"
-            } else {
-                errorMessage = "发送失败（HTTP \(code)）：\(body.prefix(160))"
+        let id = UUID().uuidString
+        lastSendID = "local_" + id
+        timeline.begin(trimmed, files: files.map(\.name), id: id)
+        Task {
+            defer { sending = false }
+            do {
+                let refs = try await service.upload(sessionId: session.id, files: files)
+                let ack = try await service.sendMessage(sessionId: session.id, content: trimmed,
+                                                        clientMessageId: id, attachments: refs)
+                guard ack.accepted != false else { throw AAServiceError.invalidResponse }
+                timeline.confirm(id, serverID: ack.messageId)
+                Task { [weak self] in
+                    try? await Task.sleep(for: .seconds(4))
+                    if self?.timeline.rows.contains(where: { $0.id == "local_" + id && $0.item.isLocal }) == true {
+                        await self?.loadSnapshot()
+                    }
+                }
+            } catch {
+                guard timeline.fail(id) else { return }
+                if case AAServiceError.http(409, _) = error {
+                    errorMessage = "会话正在运行，请等这一轮结束或先打断"
+                } else {
+                    errorMessage = error.localizedDescription
+                }
+                failed()
             }
-        } catch {
-            items.removeAll { $0.id == pending.id }
-            errorMessage = error.localizedDescription
         }
     }
 
@@ -213,25 +281,25 @@ final class AAChatModel: ObservableObject {
     private func handle(_ text: String) {
         guard let data = text.data(using: .utf8) else { return }
         guard let event = try? JSONDecoder().decode(AAEvent.self, from: data) else { return }
-        Task { @MainActor in
-            apply(event)
-        }
+        apply(event)
     }
 
     private func apply(_ event: AAEvent) {
+        if let seq = event.sequence { latestEvent = max(seq, latestEvent) }
         switch event.type {
         case "session.subscribed":
             if let cursor = event.payload?.string("eventCursor") {
+                if self.cursor != cursor { scheduleRefresh() }
                 self.cursor = cursor
             }
         case "timeline.item_created", "timeline.item_updated":
             if let value = event.payload?["item"],
                let item = try? value.decode(AATimelineItem.self) {
-                upsert(item)
+                timeline.upsert(item)
             }
         case "timeline.snapshot":
             if let values = event.payload?["items"]?.arrayValue {
-                items = values.compactMap { try? $0.decode(AATimelineItem.self) }
+                timeline.replace(values.compactMap { try? $0.decode(AATimelineItem.self) })
             }
         case "session.meta.updated":
             if let value = event.payload?["session"],
@@ -242,7 +310,7 @@ final class AAChatModel: ObservableObject {
         case "runtime.state.updated":
             if let value = event.payload?["state"],
                let state = try? value.decode(AASessionState.self) {
-                let running = state.status == "running"
+                runtime.apply(state)
                 session = AASession(
                     id: session.id, title: session.title,
                     status: state.status ?? session.status,
@@ -250,21 +318,15 @@ final class AAChatModel: ObservableObject {
                     runtime: session.runtime, lastActivityAt: session.lastActivityAt,
                     updatedSeq: session.updatedSeq, unread: session.unread
                 )
-                _ = running
             }
         case "runtime.refetch_required", "session.refetch_required":
-            Task { await loadSnapshot() }
+            scheduleRefresh()
+        case "runtime.catalog.updated":
+            if event.payload?.string("catalogType") == "model" {
+                runtime.catalog(event.payload?["catalog"])
+            }
         default:
             break
-        }
-    }
-
-    private func upsert(_ item: AATimelineItem) {
-        if let index = items.firstIndex(where: { $0.id == item.id }) {
-            items[index] = item
-        } else {
-            items.append(item)
-            items.sort { ($0.orderSeq ?? 0) < ($1.orderSeq ?? 0) }
         }
     }
 }

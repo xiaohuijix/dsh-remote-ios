@@ -1,10 +1,24 @@
 import SwiftUI
 
-/// 单个会话的对话界面。
 struct AAChatView: View {
     @StateObject private var model: AAChatModel
     @State private var draft = ""
-    @State private var attachments: [AAChatAttachment] = []
+    @State private var attachments: [AAUpload] = []
+    @FocusState private var focused: Bool
+    @State private var sheet: ChatSheet?
+    @State private var restoreFocus = false
+    @Environment(\.colorScheme) private var scheme
+
+    private enum ChatSheet: Identifiable {
+        case models, usage, detail(String)
+        var id: String {
+            switch self {
+            case .models: return "models"
+            case .usage: return "usage"
+            case .detail(let key): return "detail-" + key
+            }
+        }
+    }
 
     init(session: AASession) {
         _model = StateObject(wrappedValue: AAChatModel(session: session))
@@ -12,200 +26,239 @@ struct AAChatView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            messages
-            composerArea
+            AAChatDocument(rows: model.timeline.rows, running: model.session.isRunning || model.sending,
+                           sent: model.lastSendID, onOpen: { id in
+                focused = false
+                sheet = .detail(id)
+            }, onDismissKeyboard: { focused = false })
+            .overlay {
+                if !model.ready && model.loading {
+                    ProgressView()
+                } else if !model.ready {
+                    Button("重新加载") { Task { await model.start() } }
+                } else if model.timeline.rows.isEmpty && !model.session.isRunning {
+                    Text("想先聊点什么？")
+                        .font(.custom("AnthropicSerifWebVariable-TextRegular", size: 24, relativeTo: .title2))
+                        .foregroundStyle(.secondary)
+                        .allowsHitTesting(false)
+                }
+            }
+
+            if !model.takeover {
+                HStack(spacing: 7) {
+                    Image(systemName: "eye")
+                    Text("只读模式")
+                    Spacer()
+                    Button("开启接管") { Task { await model.enableTakeover() } }
+                        .buttonStyle(.bordered).controlSize(.small)
+                }
+                .foregroundStyle(.secondary)
+                .font(.footnote)
+                .padding(.horizontal, 20).padding(.bottom, 6)
+            }
+            if let error = model.errorMessage {
+                HStack {
+                    Text(error).lineLimit(3)
+                    Spacer()
+                    Button { model.errorMessage = nil } label: { Image(systemName: "xmark.circle.fill") }
+                }
+                .font(.footnote).foregroundStyle(.red).padding(.horizontal, 18).padding(.bottom, 8)
+            }
+            AAChatComposer(draft: $draft, files: $attachments, focused: $focused,
+                           runtime: model.runtime, canSend: model.canSend, onSend: send,
+                           showModels: { present(.models) }, showUsage: { present(.usage) })
         }
-        .background(Color(.systemBackground).ignoresSafeArea())
+        .background((scheme == .dark ? Color(white: 0.08) : Color.white).ignoresSafeArea())
         .navigationTitle(model.session.title)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(Color(.systemBackground), for: .navigationBar)
-        .toolbarBackground(.visible, for: .navigationBar)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                if model.session.isRunning {
-                    Button {
-                        Task { await model.interrupt() }
-                    } label: {
-                        Label("打断", systemImage: "stop.circle")
-                    }
+            if model.session.isRunning {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { Task { await model.interrupt() } } label: { Label("打断", systemImage: "stop.circle") }
                 }
             }
         }
         .task { await model.start() }
         .onDisappear { model.stop() }
-    }
-
-    // MARK: - 消息列表
-
-    private var messages: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 14) {
-                    ForEach(model.items) { item in
-                        row(for: item)
-                            .id(item.id)
+        .sheet(item: $sheet, onDismiss: {
+            if restoreFocus { focused = true; restoreFocus = false }
+        }) { page in
+            switch page {
+            case .models:
+                AAModelPicker(model: model)
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
+            case .usage:
+                AAUsageSheet(runtime: model.runtime)
+                    .presentationDetents([.height(270), .medium])
+                    .presentationDragIndicator(.visible)
+            case .detail(let id):
+                let row = model.timeline.rows.first { $0.id == id }
+                NavigationStack {
+                    Group {
+                        if let row {
+                            AAChatDocument(rows: [row], detail: true)
+                        } else {
+                            Text("该条记录已更新").foregroundStyle(.secondary)
+                        }
+                    }
+                    .navigationTitle(row?.item.toolTitle ?? "思考")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button { sheet = nil } label: { Image(systemName: "xmark") }
+                                .accessibilityLabel("关闭")
+                        }
+                        if let row {
+                            ToolbarItem(placement: .primaryAction) {
+                                Button {
+                                    UIPasteboard.general.string = row.item.type == "tool"
+                                        ? row.item.content?.displayText : row.item.displayText
+                                } label: { Label("复制", systemImage: "doc.on.doc") }
+                            }
+                        }
                     }
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 18)
-            }
-            .scrollDismissesKeyboard(.interactively)
-            .onChange(of: model.items.count) { _, _ in
-                if let last = model.items.last {
-                    withAnimation(.easeOut(duration: 0.25)) {
-                        proxy.scrollTo(last.id, anchor: .bottom)
-                    }
-                }
-            }
-            .overlay {
-                if model.loading && model.items.isEmpty {
-                    ProgressView("加载对话…")
-                }
+                .presentationDetents([.fraction(0.55), .large])
+                .presentationDragIndicator(.visible)
+                .presentationCornerRadius(30)
             }
         }
     }
 
-    // MARK: - 输入区
-
-    private var composerArea: some View {
-        VStack(spacing: 0) {
-            if !model.takeover {
-                takeoverBanner
-            }
-            if let error = model.errorMessage {
-                Text(error)
-                    .font(.caption2)
-                    .foregroundStyle(.red)
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, 6)
-            }
-
-            AAChatComposer(
-                draft: $draft,
-                attachments: $attachments,
-                modelLabel: "DeepSeek V4.1 Flash",
-                effortLabel: "Max",
-                permissionLabel: model.takeover ? "完全权限" : "只读",
-                tokenCount: estimatedTokens,
-                isSending: model.sending,
-                canSend: model.takeover && !model.sending,
-                onSend: send,
-                onPickPhoto: {}
-            )
-            .padding(.horizontal, 12)
-            .padding(.bottom, 8)
-        }
-        .background(alignment: .bottom) {
-            Rectangle()
-                .fill(.clear)
-                .frame(height: 1)
-        }
+    private func present(_ page: ChatSheet) {
+        restoreFocus = focused
+        focused = false
+        sheet = page
     }
-
-    private var takeoverBanner: some View {
-        HStack {
-            Image(systemName: "eye")
-            Text("只读模式")
-            Spacer()
-            Button("开启接管") {
-                Task { await model.enableTakeover() }
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-        }
-        .font(.caption)
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 20)
-        .padding(.bottom, 8)
-    }
-
-    /// 粗略估计这条会话消耗的 token：按可见文本字符数折算。
-    private var estimatedTokens: Int {
-        let chars = model.items.reduce(0) { $0 + $1.displayText.count }
-        return max(chars / 3, model.items.count * 60)
-    }
-
-    // MARK: - 发送
 
     private func send() {
         let text = draft
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let files = attachments
+        guard model.canSend, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !files.isEmpty else { return }
+        model.send(text, files: files) {
+            draft = draft.isEmpty ? text : text + "\n" + draft
+            attachments.insert(contentsOf: files, at: 0)
+        }
         draft = ""
         attachments = []
-        Task { await model.send(text) }
-    }
-
-    // MARK: - 行渲染
-
-    @ViewBuilder
-    private func row(for item: AATimelineItem) -> some View {
-        switch item.type {
-        case "tool":
-            ToolCallRow(
-                title: item.toolTitle ?? "工具调用",
-                detail: item.displayText
-            )
-
-        case "system":
-            let text = item.displayText
-            if text.isEmpty {
-                EmptyView()
-            } else if item.content?.string("kind") == "reasoning" || text.count > 24 {
-                ReasoningDisclosure(text: text)
-            } else {
-                CharRevealText(text: text, font: .caption, color: .secondary)
-            }
-
-        default:
-            if item.isUser {
-                userBubble(item)
-            } else {
-                assistantBubble(item)
-            }
-        }
-    }
-
-    private func userBubble(_ item: AATimelineItem) -> some View {
-        HStack {
-            Spacer(minLength: 44)
-            Text(item.displayText)
-                .font(.callout)
-                .padding(.horizontal, 15)
-                .padding(.vertical, 11)
-                .background(
-                    Color.accentColor.opacity(0.9),
-                    in: RoundedRectangle(cornerRadius: 18, style: .continuous)
-                )
-                .foregroundStyle(.white)
-                .modifier(SentFlightModifier(animated: item.isLocal))
-        }
-    }
-
-    private func assistantBubble(_ item: AATimelineItem) -> some View {
-        RevealMessageBody(text: item.displayText)
-            .padding(.vertical, 2)
-            .frame(maxWidth: .infinity, alignment: .leading)
+        focused = false
     }
 }
 
-/// 发送后气泡的入场：从输入区方向沿弧线飞入，轻微过冲。
-private struct SentFlightModifier: ViewModifier {
-    let animated: Bool
-    @State private var landed = false
+private struct AAModelPicker: View {
+    @ObservedObject var model: AAChatModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var selected: String?
+    @State private var effort: String?
 
-    func body(content: Content) -> some View {
-        content
-            .opacity(landed ? 1 : 0)
-            .offset(x: landed ? 0 : 46, y: landed ? 0 : 96)
-            .scaleEffect(landed ? 1 : 0.88, anchor: .bottomTrailing)
-            .onAppear {
-                if animated {
-                    withAnimation(.spring(response: 0.46, dampingFraction: 0.7)) {
-                        landed = true
+    private var active: AAModelOption? {
+        model.runtime.options.first { $0.id == selected } ?? model.runtime.current
+    }
+
+    private var choice: String? {
+        guard let active else { return nil }
+        if let effort { return effort }
+        if let current = model.runtime.selected, active.matches(current) { return current }
+        return active.id
+    }
+
+    private var writable: Bool {
+        model.takeover && !model.session.isRunning && !model.sending && model.runtime.canConfigure
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(model.runtime.options) { option in
+                        Button {
+                            selected = option.id
+                            effort = option.efforts.first { $0.enabled && $0.label == model.runtime.effort }?.selection
+                                ?? option.id
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(option.name).font(.body.weight(.medium))
+                                    if let provider = option.provider {
+                                        Text(provider).font(.caption).foregroundStyle(.secondary)
+                                    }
+                                }
+                                Spacer()
+                                if active?.id == option.id {
+                                    Image(systemName: "checkmark").foregroundStyle(Color.accentColor).fontWeight(.semibold)
+                                }
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!option.enabled || !writable || model.changingModel)
                     }
-                } else {
-                    landed = true
+                    if model.runtime.options.isEmpty {
+                        Text("DSH 尚未返回可选模型").foregroundStyle(.secondary)
+                        Button("重新加载") { Task { await model.loadSnapshot() } }
+                    }
+                } footer: {
+                    if !writable {
+                        Text(!model.takeover ? "开启接管后可以切换模型" :
+                                model.session.isRunning ? "本轮结束后可以切换模型" : "当前会话暂不支持切换")
+                    }
+                }
+                if let active, !active.efforts.isEmpty {
+                    Section {
+                        Picker("思考强度", selection: Binding(
+                            get: { choice ?? active.id }, set: { effort = $0 }
+                        )) {
+                            Text("默认").tag(active.id)
+                            ForEach(active.efforts) { option in
+                                Text(option.label).tag(option.selection).disabled(!option.enabled)
+                            }
+                        }
+                        .pickerStyle(.navigationLink)
+                        .disabled(!writable || model.changingModel)
+                    }
+                }
+                if let error = model.errorMessage {
+                    Text(error).font(.footnote).foregroundStyle(.red)
                 }
             }
+            .navigationTitle("模型")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button { dismiss() } label: { Image(systemName: "xmark") }.accessibilityLabel("取消")
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    if model.changingModel { ProgressView() }
+                    else {
+                        Button("完成") {
+                            guard let choice else { return }
+                            if choice == model.runtime.selected { dismiss(); return }
+                            Task { if await model.choose(choice) { dismiss() } }
+                        }
+                        .disabled(!writable || choice == nil || active?.enabled != true)
+                    }
+                }
+            }
+        }
+        .interactiveDismissDisabled(model.changingModel)
+    }
+}
+
+private struct AAUsageSheet: View {
+    let runtime: AARuntime
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("会话用量").font(.headline)
+            LabeledContent("上下文占用", value: (runtime.context?.formatted() ?? "—") + " / " + (runtime.capacity?.formatted() ?? "—"))
+            if let fraction = runtime.fraction { ProgressView(value: min(1, max(0, fraction))) }
+            LabeledContent("累计消耗", value: (runtime.total?.formatted() ?? "—") + " tokens")
+            Text(runtime.total == nil || runtime.fraction == nil
+                 ? "— 表示电脑端尚未同步该项用量。"
+                 : "上下文按 DSH 当前窗口计算。累计消耗包含输入、输出以及缓存读写。")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+        .monospacedDigit()
+        .padding(24)
     }
 }

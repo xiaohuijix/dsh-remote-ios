@@ -60,7 +60,7 @@ public extension JSONValue {
     }
 
     var intValue: Int? {
-        if case .number(let value) = self { return Int(value) }
+        if case .number(let value) = self { return Int(exactly: value) }
         return nil
     }
 
@@ -99,7 +99,7 @@ public extension JSONValue {
         case .bool(let value):
             return value ? "true" : "false"
         case .number(let value):
-            return value == value.rounded() ? String(Int(value)) : String(value)
+            return Int(exactly: value).map(String.init) ?? String(value)
         case .array, .object:
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]

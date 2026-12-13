@@ -23,6 +23,12 @@ jobs:
       - name: 显示 Xcode 版本
         run: xcodebuild -version
 
+      - name: 检查消息回执、实时同步与会话用量
+        run: |
+          swiftc DSHRemote/Core/{JSONValue,AAModels,AAConversation}.swift Tests/ConversationChecks.swift -o "$RUNNER_TEMP/conversation-checks"
+          "$RUNNER_TEMP/conversation-checks"
+          node --check DSHRemote/ChatWeb/chat.js
+
       - name: 安装 XcodeGen
         run: brew install xcodegen
 
@@ -59,6 +65,11 @@ jobs:
           set -euo pipefail
           APP="build/Build/Products/Release-iphoneos/DSHRemote.app"
           test -d "$APP" || { echo "没有找到 $APP"; exit 1; }
+          test -s "$APP/AnthropicSerifWebText-Full.ttf"
+          test -s "$APP/ChatWeb/index.html"
+          test -s "$APP/ChatWeb/whale.png"
+          test -s "$APP/ChatWeb/fonts/KaTeX_Main-Regular.woff2"
+          plutil -extract UIAppFonts.0 raw "$APP/Info.plist" | grep -Fx AnthropicSerifWebText-Full.ttf
           rm -rf Payload dist
           mkdir -p Payload dist
           cp -R "$APP" Payload/
@@ -66,7 +77,7 @@ jobs:
           codesign --force --deep --sign - "Payload/DSHRemote.app" || echo "ad-hoc 签名跳过"
           zip -qry "dist/DSHRemote-unsigned.ipa" Payload
           ls -lh dist
-          unzip -l "dist/DSHRemote-unsigned.ipa" | head -20
+          unzip -l "dist/DSHRemote-unsigned.ipa" | sed -n '1,20p'
 
       - name: 上传产物
         uses: actions/upload-artifact@v4

@@ -38,7 +38,10 @@ struct AASession: Decodable, Identifiable, Hashable {
 }
 
 struct AASessionState: Decodable {
-    let sessionId: String
+    let sessionId: String?
+    let selections: JSONValue?
+    let metadata: JSONValue?
+    let updatedSeq: Int?
     let status: String?
     let error: JSONValue?
 }
@@ -46,6 +49,8 @@ struct AASessionState: Decodable {
 struct AASnapshot: Decodable {
     let session: AASession
     let state: AASessionState?
+    let catalogs: JSONValue?
+    let effectiveCapabilities: JSONValue?
     let timeline: AATimeline?
     let eventCursor: String?
 }
@@ -65,13 +70,20 @@ struct AATimelineItem: Decodable, Identifiable, Hashable {
     let createdAt: String?
     let updatedAt: String?
     let orderSeq: Int?
+    let source: JSONValue?
+    let updatedSeq: Int?
+    let clientMessageId: String?
 
-    static func == (lhs: AATimelineItem, rhs: AATimelineItem) -> Bool {
-        lhs.id == rhs.id && lhs.updatedAt == rhs.updatedAt
+    var clientID: String? {
+        clientMessageId ?? source?.string("clientMessageId") ?? content?.string("clientMessageId")
     }
 
-    func hash(into hasher: inout Hasher) {
-        hasher.combine(id)
+    var isThinking: Bool {
+        ["reasoning", "thinking"].contains(content?.string("kind") ?? type)
+    }
+
+    var active: Bool {
+        ["running", "streaming", "pending", "in_progress"].contains(status ?? "")
     }
 
     var isUser: Bool { role == "user" }
@@ -132,16 +144,18 @@ extension JSONValue {
 
 extension AATimelineItem {
     /// 本地乐观消息：发出去先显示，WS 回来后由真实条目替换。
-    static func localUserMessage(text: String) -> AATimelineItem {
+    static func localUserMessage(text: String, clientID: String, filenames: [String]) -> AATimelineItem {
         AATimelineItem(
-            id: "local_\(UUID().uuidString)",
+            id: "local_\(clientID)",
             type: "message",
             role: "user",
             status: "done",
-            content: .object(["text": .string(text)]),
+            content: .object(["text": .string(text), "attachments": .array(filenames.map {
+                .object(["name": .string($0)])
+            })]),
             createdAt: ISO8601DateFormatter().string(from: Date()),
             updatedAt: nil,
-            orderSeq: Int.max
+            orderSeq: Int.max, source: nil, updatedSeq: nil, clientMessageId: clientID
         )
     }
 
@@ -149,4 +163,11 @@ extension AATimelineItem {
     var isLocal: Bool {
         id.hasPrefix("local_")
     }
+}
+
+struct AAUpload: Identifiable, Sendable {
+    let id = UUID()
+    let name: String
+    let mime: String
+    let data: Data
 }

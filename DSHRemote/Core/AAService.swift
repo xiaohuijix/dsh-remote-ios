@@ -63,15 +63,56 @@ actor AAService {
 
     // MARK: - 运行时操作
 
-    func sendMessage(sessionId: String, content: String) async throws -> AAMessageAck {
+    func sendMessage(sessionId: String, content: String, clientMessageId: String,
+                     attachments: [JSONValue]) async throws -> AAMessageAck {
         struct Body: Encodable {
             let content: String
             let clientMessageId: String
+            let attachments: [JSONValue]?
         }
-        return try await post(
-            "/api/v2/sessions/\(escape(sessionId))/runtime/messages",
-            body: Body(content: content, clientMessageId: UUID().uuidString)
-        )
+        let body = Body(content: content, clientMessageId: clientMessageId,
+                        attachments: attachments.isEmpty ? nil : attachments)
+        var request = URLRequest(url: url("/api/v2/sessions/\(escape(sessionId))/runtime/messages"))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try encoder.encode(body)
+        let data = try await sendRaw(request, authorized: true)
+        if data.isEmpty {
+            return AAMessageAck(accepted: true, messageId: nil, clientMessageId: clientMessageId)
+        }
+        return try decoder.decode(AAMessageAck.self, from: data)
+    }
+
+    func upload(sessionId: String, files: [AAUpload]) async throws -> [JSONValue] {
+        guard !files.isEmpty else { return [] }
+        let boundary = "DSH-\(UUID().uuidString)"
+        var body = Data()
+        for file in files {
+            let safe = file.name.components(separatedBy: CharacterSet(charactersIn: "\"\\/\r\n")).joined(separator: "_")
+            body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"files\"; filename=\"\(safe)\"\r\nContent-Type: \(file.mime)\r\n\r\n".utf8))
+            body.append(file.data)
+            body.append(Data("\r\n".utf8))
+        }
+        body.append(Data("--\(boundary)--\r\n".utf8))
+        var request = URLRequest(url: url("/api/v2/sessions/\(escape(sessionId))/attachments"))
+        request.httpMethod = "POST"
+        request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        request.httpBody = body
+        let result: JSONValue = try await perform(request)
+        guard let refs = result["attachments"]?.arrayValue, refs.count == files.count else {
+            throw AAServiceError.invalidResponse
+        }
+        return refs
+    }
+
+    func select(sessionId: String, model: String) async throws -> AASessionState? {
+        var request = URLRequest(url: url("/api/v2/sessions/\(escape(sessionId))/runtime/selections"))
+        request.httpMethod = "PATCH"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try encoder.encode(["selections": ["model": model]])
+        let data = try await sendRaw(request, authorized: true)
+        let json = try? decoder.decode(JSONValue.self, from: data)
+        return try json?["state"]?.decode(AASessionState.self)
     }
 
     func interrupt(sessionId: String) async throws {
