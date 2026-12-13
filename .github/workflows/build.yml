@@ -28,6 +28,7 @@ jobs:
           swiftc DSHRemote/Core/{JSONValue,AAModels,AAConversation}.swift Tests/ConversationChecks.swift -o "$RUNNER_TEMP/conversation-checks"
           "$RUNNER_TEMP/conversation-checks"
           node --check DSHRemote/ChatWeb/chat.js
+          node --check DSHRemote/ChatWeb/motion.js
 
       - name: 安装 XcodeGen
         run: brew install xcodegen
@@ -70,6 +71,7 @@ jobs:
           test -d "$APP" || { echo "没有找到 $APP"; exit 1; }
           test -s "$APP/AnthropicSerifWebText-Full.ttf"
           test -s "$APP/ChatWeb/index.html"
+          test -s "$APP/ChatWeb/motion.js"
           test -s "$APP/ChatWeb/whale.png"
           test -s "$APP/ChatWeb/fonts/KaTeX_Main-Regular.woff2"
           plutil -extract UIAppFonts.0 raw "$APP/Info.plist" | grep -Fx AnthropicSerifWebText-Full.ttf

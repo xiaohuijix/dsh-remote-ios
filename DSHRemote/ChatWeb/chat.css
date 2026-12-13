@@ -23,6 +23,9 @@
 body {margin:0 auto; padding:15px 20px 18px; max-width:856px; overflow-wrap:anywhere}
 button {background:none;border:none;color:inherit;font:inherit; padding:0; text-align:start; -webkit-tap-highlight-color:transparent;cursor:pointer}
 button:active {opacity:.55}
+#stream {overflow:clip;overflow-anchor:none}
+.bubble {transform-origin:14px 20px}
+.lineRun,.piece .katex {position:relative}
 main {display:flex;flex-direction:column;gap:4px}
 article {min-width:0}
 .user {display:flex;justify-content:flex-end;margin:15px 0 18px}
@@ -49,10 +52,11 @@ article {min-width:0}
 }
 #running {display:flex;align-items:center;gap:.38em;margin:10px 0;color:var(--accent);font-size:.83rem}
 .active .summary, #running span {
-  background:linear-gradient(100deg,currentColor 30%,transparent 47%,currentColor 64%) 100% 0/240% 100%;
+  background:linear-gradient(102deg,currentColor 30%,color-mix(in srgb,currentColor 36%,var(--paper)) 49%,currentColor 68%) 100% 0/300% 100%;
+  -webkit-background-clip:text;
   background-clip:text; -webkit-text-fill-color:transparent; animation:glow 2.1s linear infinite
 }
-@keyframes glow {to {background-position:-75% 0}}
+@keyframes glow {to {background-position:0 0}}
 #bottom {position:fixed;right:18px;bottom:15px;z-index:2;background:var(--paper);border:1px solid var(--line);border-radius:50%;
   font-size:21px;width:40px;height:40px;text-align:center;box-shadow:0 3px 10px #0001}
 .prose {font-family:DSHReading,'Songti SC',serif;font-size:1.03rem;line-height:1.63}

@@ -8,7 +8,8 @@ struct AAChatComposer: View {
     let focused: FocusState<Bool>.Binding
     let runtime: AARuntime
     let canSend: Bool
-    let onSend: () -> Void
+    let onSend: (CGPoint) -> Void
+    @State private var origin = DraftOrigin()
     let showModels: () -> Void
     let showUsage: () -> Void
 
@@ -38,23 +39,30 @@ struct AAChatComposer: View {
                     .focused(focused)
                     .textFieldStyle(.plain)
                     .lineLimit(expanded ? 1...7 : 1...1)
+                    .onGeometryChange(for: CGRect.self) { geometry in
+                        geometry.frame(in: .named("AAChatSurface"))
+                    } action: { rect in
+                        // Updating this reference must not invalidate the timeline on each keyboard frame.
+                        origin.point = CGPoint(x: rect.minX, y: rect.midY)
+                    }
                     .padding(.vertical, 10)
                     .padding(.leading, expanded ? 9 : 46)
                     .frame(minHeight: 44, alignment: .leading)
                 sendButton
             }
-            if expanded {
-                HStack(spacing: 6) {
-                    modelButton.layoutPriority(0)
-                    Spacer(minLength: 0)
-                    usageButton.layoutPriority(1)
-                }
-                .frame(minHeight: 44)
-                .padding(.leading, 46)
-                .padding(.trailing, 6)
-                .transition(.asymmetric(insertion: .offset(x: 0, y: -7).combined(with: .opacity),
-                                        removal: .opacity))
+            // Always mounted, with both painting and input gated by expansion.
+            HStack(spacing: 6) {
+                modelButton.layoutPriority(0)
+                Spacer(minLength: 0)
+                usageButton.layoutPriority(1)
             }
+            .frame(minHeight: 44)
+            .padding(.leading, 46)
+            .padding(.trailing, 6)
+            .fixedSize(horizontal: false, vertical: true)
+            .modifier(ToolbarReveal(progress: expanded ? 1 : 0))
+            .allowsHitTesting(expanded)
+            .accessibilityHidden(!expanded)
         }
         .overlay(alignment: .bottomLeading) { plus }
         .padding(.vertical, expanded ? 6 : 7)
@@ -67,7 +75,7 @@ struct AAChatComposer: View {
         .contentShape(capsule)
         .padding(.horizontal, expanded ? 8 : 15)
         .padding(.bottom, expanded ? 5 : 9)
-        .animation(reduceMotion ? nil : .snappy(duration: 0.33, extraBounce: 0.025), value: expanded)
+        .animation(reduceMotion ? nil : .spring(response: expanded ? 0.38 : 0.32, dampingFraction: 0.86, blendDuration: 0.13), value: expanded)
         .photosPicker(isPresented: $showPhotoPicker, selection: $pickerItems, maxSelectionCount: 4, matching: .images)
         .onChange(of: pickerItems) { _, items in
             guard !items.isEmpty else { return }
@@ -101,7 +109,7 @@ struct AAChatComposer: View {
     }
 
     private var sendButton: some View {
-        Button(action: onSend) {
+        Button(action: { onSend(origin.point) }) {
             Image(systemName: "arrow.up")
                 .font(.system(size: 20, weight: .semibold))
                 .foregroundStyle(enabled && scheme == .dark ? Color.black : Color.white)
@@ -209,6 +217,30 @@ struct AAChatComposer: View {
         let type = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType
         return AAUpload(name: url.lastPathComponent, mime: type ?? "application/octet-stream",
                         data: try Data(contentsOf: url, options: .mappedIfSafe))
+    }
+}
+
+private final class DraftOrigin {
+    var point = CGPoint.zero
+}
+
+/// Let the input row move first. The footer only becomes visible inside the
+/// space already opened for it, including when focus reverses mid-transition.
+private struct ToolbarReveal: AnimatableModifier {
+    var progress: CGFloat
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        let p = min(1, max(0, progress))
+        let fade = max(0, (p - 0.34) / 0.66)
+        content
+            .offset(y: (1 - p) * 9)
+            .opacity(Double(fade * fade * (3 - 2 * fade)))
+            .frame(height: 44 * p, alignment: .bottom)
+            .clipped()
     }
 }
 

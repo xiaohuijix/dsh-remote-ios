@@ -3,6 +3,7 @@ import SwiftUI
 struct AAChatView: View {
     @StateObject private var model: AAChatModel
     @State private var draft = ""
+    @State private var sendOrigin = CGPoint.zero
     @State private var attachments: [AAUpload] = []
     @FocusState private var focused: Bool
     @State private var sheet: ChatSheet?
@@ -26,8 +27,8 @@ struct AAChatView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            AAChatDocument(rows: model.timeline.rows, running: model.session.isRunning || model.sending,
-                           sent: model.lastSendID, onOpen: { id in
+            AAChatDocument(rows: model.timeline.rows, loaded: model.ready, running: model.session.isRunning || model.sending,
+                           sent: model.lastSendID, origin: sendOrigin, onOpen: { id in
                 focused = false
                 sheet = .detail(id)
             }, onDismissKeyboard: { focused = false })
@@ -68,6 +69,7 @@ struct AAChatView: View {
                            runtime: model.runtime, canSend: model.canSend, onSend: send,
                            showModels: { present(.models) }, showUsage: { present(.usage) })
         }
+        .coordinateSpace(name: "AAChatSurface")
         .background((scheme == .dark ? Color(white: 0.08) : Color.white).ignoresSafeArea())
         .navigationTitle(model.session.title)
         .navigationBarTitleDisplayMode(.inline)
@@ -132,10 +134,11 @@ struct AAChatView: View {
         sheet = page
     }
 
-    private func send() {
+    private func send(from point: CGPoint) {
         let text = draft
         let files = attachments
         guard model.canSend, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !files.isEmpty else { return }
+        sendOrigin = point
         model.send(text, files: files) {
             draft = draft.isEmpty ? text : text + "\n" + draft
             attachments.insert(contentsOf: files, at: 0)

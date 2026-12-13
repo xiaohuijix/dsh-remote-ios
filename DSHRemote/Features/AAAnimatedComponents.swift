@@ -5,18 +5,23 @@ import WebKit
 /// Only changed rows cross the bridge. Message text is passed as data, never as JS.
 struct AAChatDocument: UIViewRepresentable {
     let rows: [AAChatRow]
+    var loaded: Bool
     var running = false
     var sent: String?
+    var origin: CGPoint
     var detail = false
     var onOpen: (String) -> Void = { _ in }
     var onDismissKeyboard: () -> Void = {}
     @ScaledMetric(relativeTo: .body) private var pointSize: CGFloat = 17
 
-    init(rows: [AAChatRow], running: Bool = false, sent: String? = nil, detail: Bool = false,
+    init(rows: [AAChatRow], loaded: Bool = true, running: Bool = false, sent: String? = nil,
+         origin: CGPoint = .zero, detail: Bool = false,
          onOpen: @escaping (String) -> Void = { _ in }, onDismissKeyboard: @escaping () -> Void = {}) {
         self.rows = rows
+        self.loaded = loaded
         self.running = running
         self.sent = sent
+        self.origin = origin
         self.detail = detail
         self.onOpen = onOpen
         self.onDismissKeyboard = onDismissKeyboard
@@ -113,7 +118,7 @@ struct AAChatDocument: UIViewRepresentable {
         }
 
         private func flush(_ web: WKWebView) {
-            guard ready else { return }
+            guard ready, parent.loaded else { return }
             let order = parent.rows.map(\.id)
             let changes = parent.rows.compactMap { row -> [String: Any]? in
                 if previous[row.id] == row.item { return nil }
@@ -127,6 +132,7 @@ struct AAChatDocument: UIViewRepresentable {
             previousSize = parent.pointSize
             previousSent = parent.sent
             let payload: [String: Any] = [
+                "origin": ["x": Double(parent.origin.x), "y": Double(parent.origin.y)],
                 "changes": changes, "order": order, "font": Double(parent.pointSize),
                 "running": parent.running, "sent": parent.sent ?? "", "detail": parent.detail,
                 "local": parent.rows.contains { $0.id == parent.sent && $0.item.isLocal }
