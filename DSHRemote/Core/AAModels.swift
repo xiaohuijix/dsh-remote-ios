@@ -122,6 +122,14 @@ struct AAEvent: Decodable {
     let cursor: String?
     let payload: JSONValue?
     let emittedAt: String?
+
+    /// The bridge publishes a direct session state. The v2 event stream
+    /// normally wraps that state in payload.state.
+    var runtimeState: AASessionState? {
+        guard type == "runtime.state.updated" || type == "session.state.updated",
+              let value = payload?["state"] ?? payload else { return nil }
+        return try? value.decode(AASessionState.self)
+    }
 }
 
 struct AAMessageAck: Decodable {

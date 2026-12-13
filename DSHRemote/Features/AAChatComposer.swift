@@ -69,15 +69,12 @@ struct AAChatComposer: View {
         .overlay(alignment: .bottomLeading) { plus }
         .padding(.vertical, expanded ? 6 : 7)
         .padding(.horizontal, 7)
-        .background {
-            capsule.fill(scheme == .dark ? Color(white: 0.135) : .white)
-                .shadow(color: .black.opacity(scheme == .dark ? 0.22 : 0.055), radius: 12, y: 3)
-        }
-        .overlay { capsule.strokeBorder(Color.primary.opacity(0.105), lineWidth: 0.75) }
+        .modifier(ComposerSurface(shape: capsule))
         .contentShape(capsule)
         .padding(.horizontal, expanded ? 8 : 15)
         .padding(.bottom, expanded ? 5 : 9)
-        .animation(reduceMotion ? nil : .spring(response: motion.seconds(expanded ? .open : .close), dampingFraction: 0.86, blendDuration: 0.13 / motion.speed), value: expanded)
+        .animation(reduceMotion ? nil : .spring(duration: motion.seconds(expanded ? .open : .close),
+                                              bounce: expanded ? 0.17 : 0.12, blendDuration: 0.1 / motion.speed), value: expanded)
         .photosPicker(isPresented: $showPhotoPicker, selection: $pickerItems, maxSelectionCount: 4, matching: .images)
         .onChange(of: pickerItems) { _, items in
             guard !items.isEmpty else { return }
@@ -176,7 +173,7 @@ struct AAChatComposer: View {
                             .stroke(style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
                             .rotationEffect(.degrees(-90))
                     }.frame(width: 10, height: 10)
-                    Text("上下文 " + (runtime.fraction?.formatted(.percent.precision(.fractionLength(0))) ?? "—"))
+                    Text("上下文 " + (runtime.fraction?.formatted(.percent.precision(.fractionLength(0))) ?? runtime.context?.formatted(.number.notation(.compactName)) ?? "—"))
                 }
                 Text("共 " + (runtime.total.map { $0.formatted(.number.notation(.compactName).precision(.fractionLength(0...1))) } ?? "—") + " tok")
             }
@@ -284,6 +281,25 @@ struct CameraPicker: UIViewControllerRepresentable {
 
         func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
             dismiss()
+        }
+    }
+}
+
+/// One continuous glass surface for the input, both toolbar states and attachments.
+private struct ComposerSurface: ViewModifier {
+    let shape: RoundedRectangle
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if reduceTransparency {
+            content.background(Color(uiColor: .secondarySystemBackground), in: shape)
+                .overlay { shape.strokeBorder(Color.primary.opacity(0.16), lineWidth: 0.75) }
+        } else if #available(iOS 26.0, *) {
+            content.glassEffect(.regular, in: shape)
+        } else {
+            content.background(.thinMaterial, in: shape)
+                .overlay { shape.strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.75) }
+                .shadow(color: .black.opacity(0.06), radius: 9, y: 3)
         }
     }
 }

@@ -29,6 +29,7 @@ jobs:
           "$RUNNER_TEMP/conversation-checks"
           node --check DSHRemote/ChatWeb/chat.js
           node --check DSHRemote/ChatWeb/motion.js
+          node Tests/BridgeUsage.mjs
 
       - name: 安装 XcodeGen
         run: brew install xcodegen
@@ -111,6 +112,12 @@ jobs:
           generate_release_notes: false
           body: |
             DSH Remote —— 通过 Agents Anywhere 中转，在手机上远程使用电脑上的 DeepSeek Harness。
+
+            **0.8.3 更新**
+            - 聊天页上下边缘随滚动渐变模糊，iOS 26 及以上使用液态玻璃输入框。
+            - 回复文字按行从左向右淡入，收小消息回弹。段落停顿设为 0 毫秒时按正常行间隔连续播放。
+            - 支持刷新会话用量。电脑端需要启用 DSH 的 AA 用量转发，现有 AA 登录和中转保持不变。
+            - 适用桥接插件 2.1.0 的电脑端[用量转发工具](https://github.com/xiaohuijix/dsh-remote-ios/blob/v0.8.3/Tools/aa-usage.mjs)。
 
             **动效调节**
             - 点聊天页右上角的滑块图标，或从设备页的账户菜单进入。

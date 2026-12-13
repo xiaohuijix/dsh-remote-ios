@@ -41,6 +41,14 @@ enum ConversationChecks {
         runtime.apply(try decoder.decode(AASessionState.self, from: Data(state.utf8)))
         precondition(runtime.title == "Demo" && runtime.effort == "Max")
         precondition(runtime.total == 172 && runtime.fraction == 0.7)
+        let nested = #"{"type":"runtime.state.updated","payload":{"state":{"updatedSeq":9,"metadata":{"contextPressure":{"pressureTokens":600},"tokenUsage":{"outputTokens":22}}}}}"#
+        let direct = #"{"type":"session.state.updated","payload":{"updatedSeq":10,"metadata":{"contextPressure":{"projectedTokens":625},"tokenUsage":{"outputTokens":38}}}}"#
+        for message in [nested, direct, nested] {
+            let event = try decoder.decode(AAEvent.self, from: Data(message.utf8))
+            runtime.apply(event.runtimeState!)
+            precondition(runtime.total == (runtime.context == 600 ? 174 : 190))
+        }
+        precondition(runtime.total == 190 && runtime.fraction == 0.625)
         let suite = "DSHRemote.MotionTests." + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }

@@ -44,7 +44,8 @@ enum AAMotionField: String, CaseIterable, Identifiable {
         case .open, .close, .sendButton: return "composer"
         case .firstFlight: return "first"
         case .followFlight, .history: return "follow"
-        case .lineDuration, .lineGap, .paragraphGap: return "reply"
+        case .lineDuration, .lineGap: return "reply"
+        case .paragraphGap: return "paragraph"
         case .tableDuration: return "table"
         case .shimmer, .disclosure, .status: return "thinking"
         case .speed: return "reply"
@@ -98,7 +99,7 @@ struct AAMotionProfile: Equatable {
 
     /// A reproducible preset, never including the current session or its content.
     var parameterText: String {
-        var lines = ["DSH Remote 0.8.2 · 动效参数", "整体速度 \(speedText)", "基础时长（毫秒，未除以整体速度）"]
+        var lines = ["DSH Remote 0.8.3 · 动效参数", "整体速度 \(speedText)", "基础时长（毫秒，未除以整体速度）"]
         for group in AAMotionGroup.allCases {
             let entries = group.fields.map { "\($0.spec.title) \(self[$0])" }
             lines.append("【\(group.rawValue)】" + entries.joined(separator: "，"))

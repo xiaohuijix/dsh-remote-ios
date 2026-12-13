@@ -135,6 +135,11 @@ struct AAMotionSettings: View {
                         Label("系统已开启「减弱动态效果」，部分动画会跳过。", systemImage: "figure.walk.motion")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
+                    if group == .reply {
+                        Text("段落停顿是额外等待时间。设成 0 ms，下一段会按行间隔接着出现。")
+                            .font(.footnote).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     slider(.speed)
                         .padding(15)
                         .background(.background, in: RoundedRectangle(cornerRadius: 19))
@@ -231,7 +236,7 @@ struct AAMotionSettings: View {
         Menu {
             Button("重置当前分组") { profile.reset(group) }
             Button("恢复慢速默认值（0.75×）") { profile = AAMotionProfile() }
-            Button("恢复 0.8.1 原始参数") {
+            Button("恢复 0.8.1 时长参数") {
                 var original = AAMotionProfile()
                 original[.speed] = 100
                 profile = original

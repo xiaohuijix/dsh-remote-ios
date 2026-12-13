@@ -36,11 +36,13 @@ window.ChatMotion = (() => {
     const rect = bubble.getBoundingClientRect();
     const x = (origin?.x || 50) - rect.left - 14;
     const y = Math.max(18, (origin?.y || innerHeight + 15) - rect.top - Math.min(22,rect.height/2));
-    const peak = initial ? 295 : 328;
+    const peak = initial ? 285 : 319;
     // Scale the playback clock only. Preserve the shape and overshoot at every speed.
-    const duration = peak * 1.7;
+    const duration = peak * 1.82;
     const playback = initial ? times.firstFlight : times.followFlight;
-    const amount = Math.min(.075, Math.max(.012, 8 / y));
+    // Cap the actual displacement too: a taller screen shouldn't make the
+    // bubble bounce harder. At phone scale the recordings peak around 5–7 pt.
+    const amount = Math.min(initial ? .019 : .015, (initial ? 6.4 : 5.2) / y);
     const frames = [];
     // Sample once, then let WebKit compose the motion. Horizontal motion
     // settles before the vertical spring so the bubble curves into its lane.
@@ -120,19 +122,50 @@ window.ChatMotion = (() => {
   function riseFrames(inline) {
     return Array.from({length:33},(_,i) => {
       const p = i/32;
-      const y = 10 * residual(p,.53,.17,1);
-      const alpha = Math.min(1,p/.64);
-      return {offset:p,opacity:alpha*alpha*(3-2*alpha),
+      const y = 13.5 * residual(p,.505,.108,1);
+      // Contrast settles just before position. Keep a soft tail instead of a
+      // binary wipe or a hard stop at the first turning point.
+      const alpha = 1 - (1+7*p)*Math.exp(-7*p);
+      return {offset:p,opacity:alpha/(1-8*Math.exp(-7)),
         ...(inline ? {top:y+'px'} : {transform:'translate3d(0,'+y+'px,0)'})};
     });
   }
   const rise = riseFrames(false), inlineRise = riseFrames(true);
   const fade = [{opacity:0},{opacity:1}];
 
-  function play(target, start, frames, duration, id) {
-    const a = target.animate(frames,{duration,fill:'backwards',easing:'linear',id});
+  function play(target, start, frames, duration, id, delay=0) {
+    const a = target.animate(frames,{duration,delay,fill:'backwards',easing:'linear',id});
     a.startTime = start;
     return a;
+  }
+
+  // Keep words, emoji and combining sequences intact. Split only temporary
+  // inline runs, without per-character layout reads or a timer per character.
+  const words = typeof Intl.Segmenter==='function' ? new Intl.Segmenter(undefined,{granularity:'word'}) : null;
+  function runs(line, limit) {
+    const units=[];
+    const budget=line.fragments.reduce((n,f)=>n+Math.max(1,f.end-f.start),0);
+    const size=Math.max(1,Math.ceil(budget/limit));
+    for (const f of line.fragments) {
+      if (!words || f.node.nodeType!==Node.TEXT_NODE || f.end-f.start<=size ||
+          f.node.parentElement.closest('code,pre') || budget>800) {
+        units.push(f);
+        continue;
+      }
+      const value=f.node.data.slice(f.start,f.end);
+      let start=f.start;
+      for (const word of words.segment(value)) {
+        const end=f.start+word.index+word.segment.length;
+        if (end-start<size || !word.segment.trim()) continue;
+        units.push({node:f.node,start,end});
+        start=end;
+      }
+      if (start<f.end) {
+        if (start>f.start && !f.node.data.slice(start,f.end).trim()) units.at(-1).end=f.end;
+        else units.push({node:f.node,start,end:f.end});
+      }
+    }
+    return units;
   }
 
   function reveal(part, start, previous) {
@@ -147,8 +180,10 @@ window.ChatMotion = (() => {
       starts.push(old ?? Math.max(start, (starts[n-1] ?? -Infinity) + times.lineGap));
     }
     part.lineStarts = starts;
-    part.finishAt = starts.at(-1) + duration;
-    if (lines.length < 2) {
+    // Paragraph pause is extra silence on the normal line cadence.
+    // Never block the next paragraph on the spring's settling tail.
+    part.nextAt = starts.at(-1) + (atomic ? duration : times.lineGap);
+    if (!lines.length) {
       if (starts[0]+duration>time) play(part,starts[0],table ? fade : rise,duration,table?'table':'line-0');
       return;
     }
@@ -156,8 +191,13 @@ window.ChatMotion = (() => {
     // Inline positioning preserves shaping, selectable text and live links. Reverse
     // traversal keeps each remaining text range valid as the tail is split off.
     for (let i=lines.length-1; i>=0; --i) {
-      if (starts[i]+duration<=time) continue;
-      for (const {node,start,end} of lines[i].fragments.slice().reverse()) {
+      if (starts[i]+duration*1.09<=time) continue;
+      // A short phase difference across a visual line is enough to be seen.
+      // Bound active spans for pasted long replies and preserve existing layout.
+      const units=runs(lines[i],Math.max(1,Math.min(24,Math.floor(180/lines.length))));
+      const phase=duration*Math.min(.09,.008*(units.length-1))/Math.max(1,units.length-1);
+      for (let j=units.length-1; j>=0; --j) {
+        const {node,start,end}=units[j];
         let target=node;
         if (node.nodeType===Node.TEXT_NODE) {
           if (end<node.length) node.splitText(end);
@@ -168,7 +208,7 @@ window.ChatMotion = (() => {
           target.append(tail);
         }
         const inline=target.classList.contains('lineRun') || target.classList.contains('katex');
-        const animation=play(target,starts[i],inline ? inlineRise : rise,duration,'line-'+i);
+        const animation=play(target,starts[i],inline ? inlineRise : rise,duration,'line-'+i,j*phase);
         if (target.classList.contains('lineRun')) {
           animation.onfinish=()=>{ if (target.isConnected) target.replaceWith(...target.childNodes); };
         }
@@ -184,7 +224,7 @@ window.ChatMotion = (() => {
       if (!part.pending) continue;
       // Reserve an absolute start time. Timer jitter must never add a frame
       // to the gap between every pair of paragraphs.
-      const earliest = (part.previousElementSibling?.finishAt ?? -Infinity) + times.paragraphGap;
+      const earliest = (part.previousElementSibling?.nextAt ?? -Infinity) + times.paragraphGap;
       const due = Math.max(earliest, part.arrival);
       const wait = due - performance.now();
       if (wait > 36) {

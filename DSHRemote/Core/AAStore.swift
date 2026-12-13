@@ -139,6 +139,18 @@ final class AAChatModel: ObservableObject {
         }
     }
 
+    /// Read only the state from a fresh snapshot, without replacing the open
+    /// timeline or its pending local echoes while the user is inspecting usage.
+    func refreshUsage() async -> Bool {
+        do {
+            let snapshot = try await service.snapshot(sessionId: session.id)
+            guard !Task.isCancelled, snapshot.session.id == session.id,
+                  let state = snapshot.state else { return false }
+            runtime.apply(state)
+            return true
+        } catch { return false }
+    }
+
     private func scheduleRefresh() {
         guard refreshTask == nil else { return }
         refreshTask = Task { [weak self] in
@@ -307,9 +319,8 @@ final class AAChatModel: ObservableObject {
                 session = updated
                 takeover = updated.takeover
             }
-        case "runtime.state.updated":
-            if let value = event.payload?["state"],
-               let state = try? value.decode(AASessionState.self) {
+        case "runtime.state.updated", "session.state.updated":
+            if let state = event.runtimeState, state.sessionId == nil || state.sessionId == session.id {
                 runtime.apply(state)
                 session = AASession(
                     id: session.id, title: session.title,

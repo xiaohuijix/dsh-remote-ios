@@ -147,7 +147,24 @@ struct AARuntime {
         sequence = state.updatedSeq ?? sequence
         selected = state.selections?.string("model") ?? selected
         if let next = state.metadata?.objectValue {
-            metadata = .object((metadata?.objectValue ?? [:]).merging(next) { _, new in new })
+            var merged = metadata?.objectValue ?? [:]
+            for (key, value) in next {
+                // A partial state update may contain a new numerator alone.
+                if ["contextPressure", "tokenUsage", "usage"].contains(key),
+                   let fields = value.objectValue, let prior = merged[key]?.objectValue {
+                    var updated = prior.merging(fields) { _, new in new }
+                    if key == "contextPressure", fields["pressureTokens"] != nil, fields["projectedTokens"] == nil {
+                        updated.removeValue(forKey: "projectedTokens")
+                    }
+                    if fields["totalTokens"] == nil, fields.keys.contains(where: {
+                        ["uncachedInputTokens", "inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens"].contains($0)
+                    }) { updated.removeValue(forKey: "totalTokens") }
+                    merged[key] = .object(updated)
+                } else {
+                    merged[key] = value
+                }
+            }
+            metadata = .object(merged)
         }
     }
 
@@ -169,7 +186,7 @@ struct AARuntime {
 
     var total: Int? {
         let usage = metadata?["tokenUsage"] ?? metadata?["usage"]
-        if let total = usage?["totalTokens"]?.intValue { return total }
+        if let total = usage?["totalTokens"]?.intValue, total >= 0 { return total }
         guard let input = usage?["uncachedInputTokens"]?.intValue ?? usage?["inputTokens"]?.intValue,
               let output = usage?["outputTokens"]?.intValue else { return nil }
         let counts = [input, output, usage?["cacheReadTokens"]?.intValue ?? 0, usage?["cacheWriteTokens"]?.intValue ?? 0]

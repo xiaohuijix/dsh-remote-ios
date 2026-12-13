@@ -27,7 +27,7 @@ async function check(page, width) {
     const y=anim.effect.getKeyframes().map(frame=>new DOMMatrix(frame.transform).m42);
     return {start:y[0],peak:Math.min(...y),end:y.at(-1),target:bubble.parentElement.getBoundingClientRect().top};
   });
-  assert.ok(trace.start>300 && trace.peak<-5 && trace.peak>-12 && trace.end===0);
+  assert.ok(trace.start>300 && trace.peak<-4 && trace.peak>-5.4 && trace.end===0);
   await page.setViewportSize({width,height:715});
   await page.waitForTimeout(60);
   await send([user],['h','a'],{...event,local:false});
@@ -64,13 +64,20 @@ async function check(page, width) {
     const p=document.querySelector('#conversation article:last-child .piece');
     const times = [...new Set(p.getAnimations({subtree:true}).map(a=>a.startTime))].sort((a,b)=>a-b);
     const top=p.querySelector('.lineRun').getAnimations()[0].effect.getKeyframes().map(f=>parseFloat(f.top));
-    return {times, peak:Math.min(...top), start:top[0], end:top.at(-1),height:p.offsetHeight,pending:p.nextElementSibling.hidden};
+    const delays=p.getAnimations({subtree:true}).filter(a=>a.id==='line-0').map(a=>a.effect.getTiming().delay);
+    return {times,delays, peak:Math.min(...top), start:top[0], end:top.at(-1),height:p.offsetHeight,pending:p.nextElementSibling.hidden};
   });
-  assert.ok(info.pending && info.times.length>2 && info.peak<0 && info.end===0 && info.start>0);
+  assert.ok(info.pending && info.times.length>2 && info.peak< -1 && info.peak> -1.7 && info.end===0 && info.start>0);
+  assert.equal(Math.min(...info.delays),0);
+  assert.ok(Math.max(...info.delays)>5 && Math.max(...info.delays)<32);
   for (let i=1;i<info.times.length;i++) assert.ok(Math.abs(info.times[i]-info.times[i-1]-10)<.01);
   await page.waitForFunction(()=>!document.querySelector('article:last-child .piece:last-child').hidden);
-  const paragraph=await page.evaluate(()=>{
+  const paragraph=await page.evaluate(async ()=>{
     const p=document.querySelector('article:last-child .piece');
+    // The next paragraph now starts while the previous spring is settling.
+    // Compare actual wrapped baselines after the transient y offsets are gone.
+    await Promise.all(p.getAnimations({subtree:true}).map(a=>a.finished));
+    await new Promise(done=>requestAnimationFrame(done));
     const y=new Set();
     const walk=document.createTreeWalker(p,NodeFilter.SHOW_TEXT);
     const range=document.createRange();
@@ -79,7 +86,7 @@ async function check(page, width) {
       range.selectNodeContents(walk.currentNode);
       for(const rect of range.getClientRects()) y.add(Math.round((rect.top+rect.height/2-p.getBoundingClientRect().top)/parseFloat(getComputedStyle(p).lineHeight)-.5));
     }
-    return {gap:p.nextElementSibling.lineStarts[0]-p.finishAt,lines:y.size,height:p.offsetHeight};
+    return {gap:p.nextElementSibling.lineStarts[0]-p.lineStarts.at(-1)-10,lines:y.size,height:p.offsetHeight};
   });
   assert.ok(Math.abs(paragraph.gap-50)<.01,JSON.stringify(paragraph));
   assert.equal(paragraph.lines,info.times.length);
@@ -98,6 +105,49 @@ async function check(page, width) {
   assert.equal(await page.locator('.piece[hidden],.lineRun').count(),0);
   assert.deepEqual(errors,[]);
   console.log(JSON.stringify({width,trace,landing,shimmer,lines:info.times.length,paragraph}));
+}
+
+async function checkEdges(page) {
+  await page.setViewportSize({width:393,height:690});
+  await page.emulateMedia({reducedMotion:'reduce'});
+  const measure=async (top,bottom)=>page.evaluate(async ([top,bottom])=>{
+    window.chatInsets(top,bottom);
+    await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
+    const header=getComputedStyle(document.querySelector('.upper'),'::before');
+    const footer=getComputedStyle(document.querySelector('.lower'),'::after');
+    const rect=document.querySelector('.assistant').getBoundingClientRect();
+    return {
+      first:rect.top+window.scrollY,last:innerHeight-rect.bottom,
+      top:document.querySelector('.upper').getBoundingClientRect().height,
+      bottom:document.querySelector('.lower').getBoundingClientRect().height,
+      mask:header.maskImage,blur:footer.backdropFilter||footer.webkitBackdropFilter,
+      hit:footer.pointerEvents
+    };
+  },[top,bottom]);
+  await page.evaluate(()=>{
+    window.renderChat({changes:[{id:'body',kind:'assistant',text:'这一段用于检查滚动边缘。\n\n'.repeat(24)}],
+                       order:['body'],font:17,running:false,detail:false,sent:''});
+    document.querySelector('#bottom').click();
+  });
+  for(const bottom of [96,158,74]) {
+    const pos=await measure(102,bottom);
+    assert.ok(pos.first>=102 && pos.last>=bottom && pos.last<bottom+52,JSON.stringify(pos));
+    assert.ok(pos.top>102 && pos.bottom>bottom);
+    assert.ok(pos.mask.includes('gradient') && pos.blur.includes('blur') && pos.hit==='none',JSON.stringify(pos));
+  }
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  await page.evaluate(()=>{
+    window.renderChat({changes:[{id:'send',kind:'user',text:'新消息'}],order:['body','send'],
+       font:17,running:false,detail:false,sent:'send',local:true,origin:{x:45,y:650}});
+  });
+  const resting=()=>page.locator('article.user').evaluate(el=>el.getBoundingClientRect().top);
+  const y=await resting();
+  assert.ok(y>138 && y<189, String(y));
+  await page.setViewportSize({width:393,height:810});
+  await measure(102,122);
+  assert.ok(Math.abs((await resting())-y)<1.1);
+  await page.evaluate(()=>window.chatInsets(0,0));
+  console.log('PASS translucent scroll edges, keyboard and landing');
 }
 
 async function checkTuning(page) {
@@ -125,7 +175,7 @@ async function checkTuning(page) {
   await page.waitForFunction(()=>document.querySelector('.piece:last-child')?.lineStarts);
   const gap=await page.evaluate(()=>{
     const [a,b]=document.querySelectorAll('.piece');
-    return b.lineStarts[0]-a.finishAt;
+    return b.lineStarts[0]-a.lineStarts.at(-1)-45;
   });
   assert.ok(Math.abs(gap-170)<.01);
   const table=await sample('table');
@@ -139,6 +189,22 @@ async function checkTuning(page) {
   assert.deepEqual(current,[900]);
   const simultaneous=await sample('reply',{lineGap:0,paragraphGap:0});
   assert.equal(new Set(simultaneous.starts).size,1);
+  for (const pause of [0,260,0]) {
+    await sample('paragraph',{lineGap:12,paragraphGap:pause});
+    await page.waitForFunction(()=>document.querySelector('.piece:last-child')?.lineStarts);
+    const actual=await page.evaluate(()=>Array.from(document.querySelectorAll('.piece'),p=>p.lineStarts[0]));
+    assert.equal(actual.length,3);
+    for(let i=1;i<3;i++) assert.ok(Math.abs(actual[i]-actual[i-1]-12-pause)<.01);
+  }
+  const rich='晚风轻轻吹过，**闭上眼睛**，a\u0301 👨‍👩‍👧‍👦 [我去散步](https://example.org) $\\alpha$';
+  await page.evaluate(([text,timings])=>window.renderChat({changes:[{id:'x',kind:'assistant',text}],
+      order:['x'],font:15,detail:false,sent:'',running:false,timings}),[rich,times]);
+  const result=await page.evaluate(()=>{
+    const runs=[...document.querySelectorAll('.lineRun')];
+    return {emoji:runs.some(n=>n.textContent.includes('👨‍👩‍👧‍👦')),combining:runs.some(n=>n.textContent.includes('a\u0301')),
+            link:document.querySelector('a')?.textContent,katex:!!document.querySelector('.katex')};
+  });
+  assert.deepEqual(result,{emoji:true,combining:true,link:'我去散步',katex:true});
   await sample('first',{firstFlight:1700});
   await page.waitForTimeout(600);
   assert.equal(await page.locator('.piece').count(),0);
@@ -161,7 +227,7 @@ async function checkTuning(page) {
       const page=await browser.newPage({viewport:{width,height:425},locale:'zh-CN',reducedMotion:'no-preference'});
       await page.goto(pathToFileURL(join(folder,'ChatWeb','index.html')).href);
       await check(page,width);
-      if (width===393) await checkTuning(page);
+      if (width===393) { await checkEdges(page); await checkTuning(page); }
       await page.close();
     }
   } finally {

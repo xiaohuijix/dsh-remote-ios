@@ -9,6 +9,7 @@ struct AAChatView: View {
     @FocusState private var focused: Bool
     @State private var sheet: ChatSheet?
     @State private var restoreFocus = false
+    @State private var composerHeight: CGFloat = 67
     @Environment(\.colorScheme) private var scheme
 
     private enum ChatSheet: Identifiable {
@@ -28,51 +29,26 @@ struct AAChatView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            AAChatDocument(rows: model.timeline.rows, loaded: model.ready, running: model.session.isRunning || model.sending,
-                           sent: model.lastSendID, origin: sendOrigin, motion: motion, onOpen: { id in
-                focused = false
-                sheet = .detail(id)
-            }, onDismissKeyboard: { focused = false })
-            .overlay {
-                if !model.ready && model.loading {
-                    ProgressView()
-                } else if !model.ready {
-                    Button("重新加载") { Task { await model.start() } }
-                } else if model.timeline.rows.isEmpty && !model.session.isRunning {
-                    Text("想先聊点什么？")
-                        .font(.custom("AnthropicSerifWebVariable-TextRegular", size: 24, relativeTo: .title2))
-                        .foregroundStyle(.secondary)
-                        .allowsHitTesting(false)
+        GeometryReader { viewport in
+            // Extend only the document under the bars. Keep the keyboard's
+            // safe area and the composer's own touch coordinates intact.
+            let top = viewport.safeAreaInsets.top
+            let home = viewport.safeAreaInsets.bottom
+            let bottom = home > 64 ? CGFloat.zero : home
+            timeline(top: top, bottom: bottom + composerHeight)
+                .padding(.top, -top)
+                .padding(.bottom, -bottom)
+                .frame(width: viewport.size.width, height: viewport.size.height)
+                .overlay(alignment: .bottom) {
+                    inputArea
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: {
+                            if $0 != composerHeight { composerHeight = $0 }
+                        }
                 }
-            }
-
-            if !model.takeover {
-                HStack(spacing: 7) {
-                    Image(systemName: "eye")
-                    Text("只读模式")
-                    Spacer()
-                    Button("开启接管") { Task { await model.enableTakeover() } }
-                        .buttonStyle(.bordered).controlSize(.small)
-                }
-                .foregroundStyle(.secondary)
-                .font(.footnote)
-                .padding(.horizontal, 20).padding(.bottom, 6)
-            }
-            if let error = model.errorMessage {
-                HStack {
-                    Text(error).lineLimit(3)
-                    Spacer()
-                    Button { model.errorMessage = nil } label: { Image(systemName: "xmark.circle.fill") }
-                }
-                .font(.footnote).foregroundStyle(.red).padding(.horizontal, 18).padding(.bottom, 8)
-            }
-            AAChatComposer(draft: $draft, files: $attachments, focused: $focused,
-                           runtime: model.runtime, motion: motion, canSend: model.canSend, onSend: send,
-                           showModels: { present(.models) }, showUsage: { present(.usage) })
         }
         .coordinateSpace(name: "AAChatSurface")
         .background((scheme == .dark ? Color(white: 0.08) : Color.white).ignoresSafeArea())
+        .toolbarBackground(.hidden, for: .navigationBar)
         .navigationTitle(model.session.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -103,8 +79,8 @@ struct AAChatView: View {
                     .presentationDetents([.medium, .large])
                     .presentationDragIndicator(.visible)
             case .usage:
-                AAUsageSheet(runtime: model.runtime)
-                    .presentationDetents([.height(270), .medium])
+                AAUsageSheet(model: model)
+                    .presentationDetents([.height(330), .medium])
                     .presentationDragIndicator(.visible)
             case .detail(let id):
                 let row = model.timeline.rows.first { $0.id == id }
@@ -137,6 +113,55 @@ struct AAChatView: View {
                 .presentationDragIndicator(.visible)
                 .presentationCornerRadius(30)
             }
+        }
+    }
+
+    private func timeline(top: CGFloat, bottom: CGFloat) -> some View {
+        AAChatDocument(rows: model.timeline.rows, loaded: model.ready, running: model.session.isRunning || model.sending,
+                       sent: model.lastSendID, origin: CGPoint(x: sendOrigin.x, y: sendOrigin.y + top),
+                       motion: motion, topInset: top, bottomInset: bottom, onOpen: { id in
+            focused = false
+            sheet = .detail(id)
+        }, onDismissKeyboard: { focused = false })
+        .overlay {
+            if !model.ready && model.loading {
+                ProgressView()
+            } else if !model.ready {
+                Button("重新加载") { Task { await model.start() } }
+            } else if model.timeline.rows.isEmpty && !model.session.isRunning {
+                Text("想先聊点什么？")
+                    .font(.custom("AnthropicSerifWebVariable-TextRegular", size: 24, relativeTo: .title2))
+                    .foregroundStyle(.secondary)
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+
+    private var inputArea: some View {
+        VStack(spacing: 0) {
+            if !model.takeover {
+                HStack(spacing: 7) {
+                    Image(systemName: "eye")
+                    Text("只读模式")
+                    Spacer()
+                    Button("开启接管") { Task { await model.enableTakeover() } }
+                        .buttonStyle(.bordered).controlSize(.small)
+                }
+                .foregroundStyle(.secondary)
+                .font(.footnote)
+                .padding(.horizontal, 20).padding(.bottom, 6)
+            }
+            if let error = model.errorMessage {
+                HStack {
+                    Text(error).lineLimit(3)
+                    Spacer()
+                    Button { model.errorMessage = nil } label: { Image(systemName: "xmark.circle.fill") }
+                }
+                .font(.footnote).foregroundStyle(.red).padding(.horizontal, 18).padding(.bottom, 8)
+            }
+            AAChatComposer(draft: $draft, files: $attachments, focused: $focused,
+                           runtime: model.runtime, motion: motion, canSend: model.canSend, onSend: send,
+                           showModels: { present(.models) }, showUsage: { present(.usage) })
         }
     }
 
@@ -261,19 +286,46 @@ private struct AAModelPicker: View {
 }
 
 private struct AAUsageSheet: View {
-    let runtime: AARuntime
+    @ObservedObject var model: AAChatModel
+    private var runtime: AARuntime { model.runtime }
+    @State private var refreshing = false
+    @State private var failed = false
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("会话用量").font(.headline)
-            LabeledContent("上下文占用", value: (runtime.context?.formatted() ?? "—") + " / " + (runtime.capacity?.formatted() ?? "—"))
-            if let fraction = runtime.fraction { ProgressView(value: min(1, max(0, fraction))) }
-            LabeledContent("累计消耗", value: (runtime.total?.formatted() ?? "—") + " tokens")
-            Text(runtime.total == nil || runtime.fraction == nil
-                 ? "— 表示电脑端尚未同步该项用量。"
-                 : "上下文按 DSH 当前窗口计算。累计消耗包含输入、输出以及缓存读写。")
-                .font(.footnote).foregroundStyle(.secondary)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack {
+                    Text("会话用量").font(.headline)
+                    Spacer()
+                    Button {
+                        Task {
+                            refreshing = true
+                            failed = !(await model.refreshUsage())
+                            refreshing = false
+                        }
+                    } label: {
+                        if refreshing { ProgressView() }
+                        else { Label("刷新", systemImage: "arrow.clockwise") }
+                    }
+                    .disabled(refreshing)
+                    .font(.subheadline)
+                }
+                LabeledContent("上下文占用", value: (runtime.context?.formatted() ?? "—") + " / " + (runtime.capacity?.formatted() ?? "—"))
+                if let fraction = runtime.fraction {
+                    ProgressView(value: min(1, max(0, fraction)))
+                        .accessibilityLabel("上下文占比")
+                }
+                LabeledContent("累计消耗", value: (runtime.total?.formatted() ?? "—") + " tokens")
+                if failed {
+                    Text("刷新失败，请检查 AA 连接后重试。").font(.footnote).foregroundStyle(.red)
+                }
+                Text(runtime.total == nil || runtime.fraction == nil
+                     ? "尚未收到完整用量。请确认电脑版 DSH 的 AA 插件已开启用量转发，重启 DSH，完成一次模型请求后刷新。"
+                     : "上下文按 DSH 当前窗口计算。累计消耗包含未缓存输入、输出和缓存读写。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            .monospacedDigit()
+            .padding(24)
         }
-        .monospacedDigit()
-        .padding(24)
     }
 }

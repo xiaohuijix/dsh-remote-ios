@@ -206,12 +206,25 @@
   }
 
   let pinned=null, follow=true, started=null, timer, lastSent=null, first=true;
-  let landing=0, resizeFrame=0;
+  let landing=0, resizeFrame=0, topInset=0, bottomInset=0;
+  window.chatInsets=(top,bottom)=>{
+    const nextTop=Math.max(0,Number(top)||0), nextBottom=Math.max(0,Number(bottom)||0);
+    if (nextTop===topInset && nextBottom===bottomInset) return;
+    if (pinned) landing+=nextTop-topInset;
+    topInset=nextTop;
+    bottomInset=nextBottom;
+    const body=document.body;
+    body.style.setProperty('--header',topInset+'px');
+    body.style.setProperty('--footer',bottomInset+'px');
+    body.classList.toggle('hasHeader',topInset>0);
+    body.classList.toggle('hasFooter',bottomInset>0);
+    resize();
+  };
   function layout() {
     if (document.body.classList.contains('detail')) return;
     if (!pinned?.isConnected) pinned=null;
     // Keep one landing coordinate while UIKit dismisses the keyboard.
-    const pad=pinned ? Math.max(0,innerHeight-landing-
+    const pad=pinned ? Math.max(0,innerHeight-bottomInset-landing-
       space.getBoundingClientRect().top+
       pinned.getBoundingClientRect().top-18) : 0;
     const height=pad+'px';
@@ -284,7 +297,7 @@
     const launch=sent && lastSent!==data.sent && (!first || data.local);
     lastSent=data.sent;
     if (launch) {
-      landing=Math.min(76,Math.max(52,innerHeight*.105));
+      landing=topInset+Math.min(76,Math.max(52,(innerHeight-topInset-bottomInset)*.105));
       pinned=sent;
       follow=true;
     }
@@ -313,6 +326,8 @@
     } else if (scene==='thinking') {
       frame([{id:'r',kind:'think',active:true,text:'正在整理湖边的散步路线'},
              {id:'t',kind:'tool',title:'查询天气',summary:'傍晚'}],{running:true});
+    } else if (scene==='paragraph') {
+      frame([text('demo','晚风吹过湖面。\n\n岸边的灯，一盏接一盏亮起。\n\n远处，月亮升起来了。')]);
     } else if (scene==='table') {
       frame([text('demo','| 时间 | 地点 |\n| --- | --- |\n| 傍晚 | 湖边小径 |\n| 日落 | 观景台 |')]);
     } else {
