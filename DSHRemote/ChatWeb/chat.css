@@ -39,10 +39,14 @@ article {min-width:0}
 .disclosure .summary:not(:empty):before {content:'·';margin-right:8px}
 .disclosure:after {content:"";margin:0 5px 0 3px;width:6px;height:6px;transform:rotate(45deg);border-right:1.35px solid;border-top:1.35px solid;opacity:.65;flex:none}
 .disclosure.error {color:#cc4e39}
-.think,.toolIcon,.whale {width:1.16em;height:1.16em;flex:none;background:currentColor;mask:center/contain no-repeat}
-.think {mask-image:url('think.svg')}
-.toolIcon {mask-image:url('tool.svg')}
-.whale {mask-image:url('whale.png');will-change:transform}
+.thoughtIcon,.toolIcon,.whale {width:1.16em;height:1.16em;flex:none;display:inline-block;background:center/contain no-repeat}
+.thoughtIcon {background-image:url('think.svg');opacity:.57}
+.toolIcon {background-image:url('tool.svg');opacity:.57}
+.whale {background-image:url('whale.png');filter:brightness(0) saturate(100%) invert(41%) sepia(85%) saturate(1116%) hue-rotate(190deg)}
+@media(prefers-color-scheme:dark) {
+  .toolIcon,.thoughtIcon {filter:invert(1);opacity:.7}
+  .whale {filter:brightness(0) invert(80%) sepia(60%) saturate(1600%) hue-rotate(188deg)}
+}
 #running {display:flex;align-items:center;gap:.38em;margin:10px 0;color:var(--accent);font-size:.83rem}
 .active .summary, #running span {
   background:linear-gradient(100deg,currentColor 30%,transparent 47%,currentColor 64%) 100% 0/240% 100%;
@@ -90,6 +94,6 @@ tr+tr,tbody {border-top:1px solid var(--line)}
 .detail pre code {white-space:inherit}
 .detail .raw {font-size:.8rem}
 @media(prefers-reduced-motion:reduce) {
-  .whale {mask-image:url('whale-still.svg')}
+  .whale {background-image:url('whale-still.svg')}
   .active .summary,#running span {background:none;-webkit-text-fill-color:currentColor;animation:none}
 }

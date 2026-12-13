@@ -194,7 +194,7 @@
       const label=thinking?'思考':row.title;
       const summary=thinking ? (row.active ? row.text.split(/\n\s*\n/).filter(Boolean).at(-1) : row.text)
         ?.split('\n')[0].replaceAll('**','').replace(/^#+\s*/,'') : row.summary;
-      button.replaceChildren(make('i',thinking?'think':'toolIcon'),make('span','label',label),
+      button.replaceChildren(make('i',thinking?'thoughtIcon':'toolIcon'),make('span','label',label),
                              make('span','summary',summary?.slice(0,140)));
       button.setAttribute('aria-haspopup','dialog');
       button.onclick=()=>post({open:row.id});
