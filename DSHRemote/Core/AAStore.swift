@@ -130,7 +130,10 @@ final class AAChatModel: ObservableObject {
             }) {
                 runtime.canConfigure = ["supported", "available", "allowed"].allSatisfy { config[$0]?.boolValue != false }
             }
-            if let items = snapshot.timeline?.items { timeline.replace(items) }
+            if let items = snapshot.timeline?.items {
+                runtime.observeUsage(items)
+                timeline.replace(items)
+            }
             cursor = snapshot.eventCursor
             latestEvent = max(latestEvent, seq ?? -1)
             ready = true
@@ -139,15 +142,15 @@ final class AAChatModel: ObservableObject {
         }
     }
 
-    /// Read only the state from a fresh snapshot, without replacing the open
+    /// Refresh both sources of usage without replacing the open
     /// timeline or its pending local echoes while the user is inspecting usage.
     func refreshUsage() async -> Bool {
         do {
             let snapshot = try await service.snapshot(sessionId: session.id)
-            guard !Task.isCancelled, snapshot.session.id == session.id,
-                  let state = snapshot.state else { return false }
-            runtime.apply(state)
-            return true
+            guard !Task.isCancelled, snapshot.session.id == session.id else { return false }
+            if let state = snapshot.state { runtime.apply(state) }
+            if let items = snapshot.timeline?.items { runtime.observeUsage(items) }
+            return snapshot.state != nil || snapshot.timeline != nil
         } catch { return false }
     }
 
@@ -307,11 +310,14 @@ final class AAChatModel: ObservableObject {
         case "timeline.item_created", "timeline.item_updated":
             if let value = event.payload?["item"],
                let item = try? value.decode(AATimelineItem.self) {
+                if item.content?["dshUsage"] != nil { runtime.observeUsage([item]) }
                 timeline.upsert(item)
             }
         case "timeline.snapshot":
             if let values = event.payload?["items"]?.arrayValue {
-                timeline.replace(values.compactMap { try? $0.decode(AATimelineItem.self) })
+                let items = values.compactMap { try? $0.decode(AATimelineItem.self) }
+                runtime.observeUsage(items)
+                timeline.replace(items)
             }
         case "session.meta.updated":
             if let value = event.payload?["session"],

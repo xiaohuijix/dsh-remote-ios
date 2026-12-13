@@ -130,12 +130,54 @@ struct AAModelOption: Identifiable, Equatable {
     }
 }
 
+/// The AA connector attaches this report next to content.text, never in
+/// the Markdown itself. Its seq is a DSH log offset, not an AA event cursor.
+struct AAMessageUsage: Equatable {
+    let seq: Int
+    let used: Int
+    let size: Int?
+    let total: Int
+
+    init?(_ item: AATimelineItem) {
+        guard item.type == "message", item.role == "assistant",
+              item.status == "done" || item.status == "interrupted",
+              item.source?.string("runtime")?.lowercased() == "dsh",
+              item.content?.string("text") != nil,
+              let report = item.content?["dshUsage"], report["v"]?.intValue == 1,
+              let seq = report["seq"]?.intValue, seq >= 0,
+              let used = report["used"]?.intValue, used >= 0,
+              let total = report["total"]?.intValue, total >= used else { return nil }
+        self.seq = seq
+        self.used = used
+        self.total = total
+        if let size = report["size"]?.intValue, size > 0 { self.size = size }
+        else { self.size = nil }
+    }
+}
+
 struct AARuntime {
     var options: [AAModelOption] = []
     var selected: String?
     var metadata: JSONValue?
     var canConfigure = true
     private var sequence: Int?
+    private var reported: AAMessageUsage?
+    private var contextSeq: Int?
+    private var totalSeq: Int?
+
+    mutating func observeUsage(_ items: [AATimelineItem]) {
+        for item in items {
+            guard let usage = AAMessageUsage(item), usage.seq > (reported?.seq ?? -1) else { continue }
+            reported = usage
+        }
+    }
+
+    // A current projection can reflect compaction that happened after the
+    // reply. Keep the last measured prompt when only the message arrived.
+    var usesMeasuredContext: Bool {
+        guard let reported else { return false }
+        return reported.seq > (contextSeq ?? -1) || projectedContext == nil
+    }
 
     mutating func catalog(_ model: JSONValue?) {
         guard let values = model?["models"]?.arrayValue else { return }
@@ -147,6 +189,16 @@ struct AARuntime {
         sequence = state.updatedSeq ?? sequence
         selected = state.selections?.string("model") ?? selected
         if let next = state.metadata?.objectValue {
+            if let offset = next["configurationSeq"]?.intValue {
+                if next["contextPressure"]?["projectedTokens"]?.intValue != nil ||
+                    next["contextPressure"]?["pressureTokens"]?.intValue != nil {
+                    contextSeq = offset
+                }
+                if next["tokenUsage"]?["uncachedInputTokens"]?.intValue != nil ||
+                    next["tokenUsage"]?["totalTokens"]?.intValue != nil {
+                    totalSeq = offset
+                }
+            }
             var merged = metadata?.objectValue ?? [:]
             for (key, value) in next {
                 // A partial state update may contain a new numerator alone.
@@ -185,6 +237,11 @@ struct AARuntime {
     }
 
     var total: Int? {
+        if let reported, reported.seq > (totalSeq ?? -1) { return reported.total }
+        return stateTotal ?? reported?.total
+    }
+
+    private var stateTotal: Int? {
         let usage = metadata?["tokenUsage"] ?? metadata?["usage"]
         if let total = usage?["totalTokens"]?.intValue, total >= 0 { return total }
         guard let input = usage?["uncachedInputTokens"]?.intValue ?? usage?["inputTokens"]?.intValue,
@@ -194,14 +251,17 @@ struct AARuntime {
         return counts.reduce(0, +)
     }
 
-    var context: Int? {
+    var context: Int? { usesMeasuredContext ? reported?.used : projectedContext }
+
+    private var projectedContext: Int? {
         metadata?["contextPressure"]?["projectedTokens"]?.intValue
             ?? metadata?["contextPressure"]?["pressureTokens"]?.intValue
             ?? metadata?["usage"]?["contextTokens"]?.intValue
     }
 
     var capacity: Int? {
-        metadata?["contextPressure"]?["contextWindow"]?.intValue
+        if usesMeasuredContext { return reported?.size }
+        return metadata?["contextPressure"]?["contextWindow"]?.intValue
             ?? metadata?["usage"]?["contextWindow"]?.intValue
     }
 

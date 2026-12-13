@@ -290,6 +290,16 @@ private struct AAUsageSheet: View {
     private var runtime: AARuntime { model.runtime }
     @State private var refreshing = false
     @State private var failed = false
+    private var usageExplanation: String {
+        if runtime.total == nil || runtime.context == nil {
+            return "尚未收到完整用量。请确认电脑端 AA 插件已启用用量转发，重启 DSH，完成一次模型请求后刷新。"
+        }
+        let context = runtime.usesMeasuredContext
+            ? "取自最近一条回复，显示该次请求实际使用的输入上下文。"
+            : "上下文按 DSH 当前窗口计算。"
+        let missing = runtime.capacity == nil ? "模型尚未报告窗口容量。" : ""
+        return context + missing + "累计消耗包含未缓存输入、输出和缓存读写。"
+    }
 
     var body: some View {
         ScrollView {
@@ -319,9 +329,7 @@ private struct AAUsageSheet: View {
                 if failed {
                     Text("刷新失败，请检查 AA 连接后重试。").font(.footnote).foregroundStyle(.red)
                 }
-                Text(runtime.total == nil || runtime.fraction == nil
-                     ? "尚未收到完整用量。请确认电脑版 DSH 的 AA 插件已开启用量转发，重启 DSH，完成一次模型请求后刷新。"
-                     : "上下文按 DSH 当前窗口计算。累计消耗包含未缓存输入、输出和缓存读写。")
+                Text(usageExplanation)
                     .font(.footnote).foregroundStyle(.secondary)
             }
             .monospacedDigit()

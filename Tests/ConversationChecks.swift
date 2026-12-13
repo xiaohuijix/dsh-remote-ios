@@ -49,6 +49,32 @@ enum ConversationChecks {
             precondition(runtime.total == (runtime.context == 600 ? 174 : 190))
         }
         precondition(runtime.total == 190 && runtime.fraction == 0.625)
+        // A usage report travels alongside the text. Plausible-looking text
+        // itself, user messages and other runtimes are never parsed as telemetry.
+        let messageReport = #"{"id":"answer","type":"message","status":"done","role":"assistant","source":{"runtime":"dsh"},"content":{"text":"原文 ✨","dshUsage":{"v":1,"seq":40,"used":65,"size":1000,"total":210}}}"#
+        func readMessage(_ raw: String) throws -> AATimelineItem {
+            try decoder.decode(AATimelineItem.self, from: Data(raw.utf8))
+        }
+        let reported = try readMessage(messageReport)
+        precondition(reported.displayText == "原文 ✨")
+        var meter = AARuntime()
+        for (from,to) in [("assistant","user"), ("done","running"), ("dsh\"","other\""),
+                          ("\"used\":65","\"used\":-1"), ("\"v\":1","\"v\":3")] {
+            let invalid = try readMessage(messageReport.replacingOccurrences(of: from, with: to))
+            meter.observeUsage([invalid])
+        }
+        precondition(meter.total == nil && meter.context == nil)
+        let older = try readMessage(messageReport.replacingOccurrences(of: "40,", with: "18,")
+            .replacingOccurrences(of: "210", with: "110"))
+        meter.observeUsage([reported, older, reported])
+        precondition(meter.total == 210 && meter.fraction == 0.065 && meter.usesMeasuredContext)
+        let compacted = #"{"metadata":{"configurationSeq":41,"contextPressure":{"projectedTokens":42,"contextWindow":1000}}}"#
+        meter.apply(try decoder.decode(AASessionState.self, from: Data(compacted.utf8)))
+        precondition(meter.total == 210 && meter.context == 42 && !meter.usesMeasuredContext)
+        let newer = try readMessage(messageReport.replacingOccurrences(of: "40,", with: "43,")
+            .replacingOccurrences(of: "\"size\":1000,", with: ""))
+        meter.observeUsage([newer])
+        precondition(meter.context == 65 && meter.fraction == nil && meter.total == 210)
         let suite = "DSHRemote.MotionTests." + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }

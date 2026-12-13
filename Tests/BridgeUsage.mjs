@@ -15,8 +15,23 @@ const apply = mode => execFileSync(process.execPath,[tool,mode,root],{encoding:'
 try {
   mkdirSync(join(root,'lib'))
   writeFileSync(join(root,'package.json'), JSON.stringify({name:'@agents-anywhere/dsh-bridge-next', version:'2.1.0'}))
+  const projector = [
+    'function createProjection(externalId, platformId, fingerprint = false) {',
+    '  let throughSeq = -1;',
+    '  return (event, transient = false) => {',
+    '    if (!transient) throughSeq = Number(event.seq);',
+    '    if (event.type !== "assistant/message") return [];',
+    '    const key = "test", values = null;',
+    '    const block = value => ({ type:"message", content:{text:value.text} });',
+    '    return event.data.message.content.map((value,i)=>{',
+    '      const item = block(value, key, i, event, "assistant", event.data.interrupted ? "interrupted" : "done", values?.get(i)?.seq);',
+    '      return item.content;',
+    '    });',
+    '  };',
+    '}'
+  ].join('\n')
   const original = source ? readFileSync(join(source,'lib','index.js'),'utf8') :
-    'const host={async state(id, snapshot) {return {metadata:{configurationSeq: Number(projected?.asOfSeq ?? events.at(-1)?.seq ?? -1),\n}}}}'
+    'const host={async state(id, snapshot) {return {metadata:{configurationSeq: Number(projected?.asOfSeq ?? events.at(-1)?.seq ?? -1),\n}}}}\n' + projector
   writeFileSync(target,original)
   apply('--install')
   assert.match(apply('--check'),/Installed/)
@@ -41,6 +56,41 @@ try {
   assert.deepEqual(metadata({},null,null),{})
   assert.deepEqual(metadata(null,null,{values:{tokenUsage:{outputTokens:-3},contextPressure:{projectedTokens:NaN}}}),{})
   assert.deepEqual(metadata({},{snapshot(){throw Error('no usage')}},null),{})
+  if (!source) {
+    const make = new Function(modified+'; return createProjection;')()
+    const run = make()
+    const step = (seq,type,data)=>Object.freeze({seq,type,data})
+    const context = step(0,'request/context',{contextWindow:1000})
+    const sample = {inputTokens:12,outputTokens:5,cacheReadTokens:50,cacheWriteTokens:3,reasoningTokens:2,private:'ignored'}
+    const message = Object.freeze({content:Object.freeze([{type:'text',text:'正文'},{type:'text',text:'结束'}])})
+    const attempt = step(1,'assistant/attempt',{turn:0,step:0,stream:[{type:'chunk',chunk:{type:'usage',usage:sample}}]})
+    const final = step(2,'assistant/message',{turn:0,step:0,message,usage:sample})
+    const snapshot = JSON.stringify([context,attempt,final])
+    run(context)
+    run(attempt)
+    let output = run(final)
+    assert.deepEqual(output,[{text:'正文'},{text:'结束',dshUsage:{v:1,seq:2,used:65,size:1000,total:70}}])
+    assert.equal(JSON.stringify([context,attempt,final]),snapshot)
+    assert.deepEqual(run(final,true),[{text:'正文'},{text:'结束'}])
+    run(step(3,'llm/retry-started',{turn:0,step:0}))
+    output = run(step(4,'assistant/message',{...attempt.data,message}))
+    assert.deepEqual(output[1].dshUsage,{v:1,seq:4,used:65,size:1000,total:140})
+    assert.ok(!run(step(5,'assistant/message',{turn:1,step:1,message,usage:{...sample,inputTokens:-1}}))[1].dshUsage)
+    run(step(6,'request/context',{}))
+    assert.deepEqual(run(step(7,'assistant/message',{...final.data,turn:1}))[1].dshUsage,
+                     {v:1,seq:7,used:65,total:210})
+    const cold=make()
+    cold(context)
+    cold(attempt)
+    assert.deepEqual(cold(final)[1].dshUsage,{v:1,seq:2,used:65,size:1000,total:70})
+    console.log('PASS usage on last text only, cache counts, retry, replay, transient exclusion and untouched source')
+  }
+  // Simulate an upgrade from the previous state-only patch.
+  const anchor='configurationSeq: Number(projected?.asOfSeq ?? events.at(-1)?.seq ?? -1),'
+  writeFileSync(target,original.replace(anchor,()=>anchor+'\n\t\t\t\t'+block))
+  assert.match(apply('--check'),/Installed v1/)
+  apply('--install')
+  assert.equal(readFileSync(target,'utf8'),modified)
   apply('--restore')
   assert.equal(readFileSync(target,'utf8'),original)
   console.log('PASS live + cold usage, field allowlist, unavailable projections and exact rollback')
