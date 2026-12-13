@@ -31,14 +31,15 @@ window.ChatMotion = (() => {
   }
 
   // A spatial Bezier, sampled by travelled distance so short and wide
-  // bubbles share a tempo. Leave horizontally, then turn up the right edge.
+  // bubbles share a tempo. The green reference curve rises almost vertically:
+  // a small horizontal leg, then a long accelerating climb to the landing spot.
   function sendPath(x,y,overshoot) {
     const points=[];
     let distance=0, index=1;
     for (let i=0;i<=96;i++) {
       const t=i/96, s=1-t;
-      const px=x*s*(s*s+3*.24*s*t+3*.135*t*t);
-      const py=y-(y+overshoot)*t*t*(3*.05*s+t);
+      const px=x*s*(s*s+3*.055*s*t+3*.018*t*t);
+      const py=y-(y+overshoot)*t*t*(3*.04*s+t);
       const prev=points.at(-1);
       if (prev) distance+=Math.hypot(px-prev.px,py-prev.py);
       points.push({px,py,distance});
@@ -58,7 +59,7 @@ window.ChatMotion = (() => {
     const y = Math.max(18, (origin?.y || innerHeight + 15) - rect.top - Math.min(22,rect.height/2));
     const up=initial ? times.firstRise : times.followRise;
     const back=initial ? times.firstReturn : times.followReturn;
-    const overshoot=Math.min(y*(initial ? .019 : .015),initial ? 6.4 : 5.2);
+    const overshoot=Math.min(y*(initial ? .011 : .008),initial ? 4.2 : 3.2);
     const path=sendPath(x,y,overshoot);
     const frames=phases(up,back,60,24,(u,returning)=>{
       const [dx,dy]=returning ? [0,-overshoot*settle(u)] : path(u);
