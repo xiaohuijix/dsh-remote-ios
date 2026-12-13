@@ -65,9 +65,18 @@ article {min-width:0}
 .floater {position:fixed;right:16px;bottom:calc(13px + var(--footer,0px));z-index:2;
   width:44px;height:44px;display:grid;place-items:center;padding:0}
 .floater span {display:grid;place-items:center;width:40px;height:40px;border-radius:50%;
-  background:color-mix(in srgb,var(--paper) 81%,transparent);border:1px solid var(--line);
-  -webkit-backdrop-filter:blur(18px) saturate(135%);backdrop-filter:blur(18px) saturate(135%);
-  box-shadow:0 3px 12px #0002,inset 0 1px #ffffff20}
+  background:
+    linear-gradient(145deg, rgba(255,255,255,.20), rgba(255,255,255,.05) 45%, rgba(255,255,255,.10));
+  border:1px solid rgba(255,255,255,.24);
+  -webkit-backdrop-filter:blur(22px) saturate(185%) brightness(1.06);
+  backdrop-filter:blur(22px) saturate(185%) brightness(1.06);
+  box-shadow:
+    0 6px 20px rgba(0,0,0,.20),
+    inset 0 1px 1px rgba(255,255,255,.55),
+    inset 0 -1px 1px rgba(255,255,255,.10);
+  transition:transform .18s cubic-bezier(.22,.74,.23,1),box-shadow .18s ease;
+}
+.floater:active span {transform:scale(.94);box-shadow:0 3px 10px rgba(0,0,0,.22),inset 0 1px 1px rgba(255,255,255,.45)}
 .floater svg {width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 #dismissKeyboard svg {stroke-width:1.6}
 #dismissKeyboard {visibility:hidden;pointer-events:none;opacity:0;transform:scale(.76)}
