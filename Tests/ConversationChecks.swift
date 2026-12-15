@@ -55,6 +55,21 @@ enum ConversationChecks {
         func readMessage(_ raw: String) throws -> AATimelineItem {
             try decoder.decode(AATimelineItem.self, from: Data(raw.utf8))
         }
+        let prune = #"{"id":"prune","type":"system","content":{"kind":"compact","eventType":"compaction/prune","details":{"shadowedTokenCount":2966}}}"#
+        let notice = try readMessage(prune)
+        precondition(notice.isContextCompaction && notice.displayText == "上下文已压缩")
+        let userJSON = try readMessage(#"{"id":"code","type":"message","role":"user","content":{"text":"compaction/prune"}}"#)
+        let toolJSON = try readMessage(prune.replacingOccurrences(of: "\"system\"", with: "\"tool\""))
+        precondition(!userJSON.isContextCompaction && userJSON.displayText == "compaction/prune")
+        precondition(!toolJSON.isContextCompaction)
+        let command = try readMessage(#"{"id":"cmd","type":"tool","content":{"kind":"command","toolName":"pwsh","input":{"command":"git status -sb","path":"src","description":"检查工作区\n是否有未提交的改动"}}}"#)
+        precondition(command.isCommandTool && command.toolSummary == "检查工作区 是否有未提交的改动")
+        let oldCommand = try readMessage(#"{"id":"old-cmd","type":"tool","content":{"toolName":"bash","input":"{\"description\":\"核对版本\",\"command\":\"git --version\"}"}}"#)
+        precondition(oldCommand.isCommandTool && oldCommand.toolSummary == "核对版本")
+        let noPurpose = try readMessage(#"{"id":"no-purpose","type":"tool","content":{"toolName":"pwsh","input":{"command":"git status -sb","path":"src","description":" "}}}"#)
+        precondition(noPurpose.toolSummary == "执行命令")
+        let fileTool = try readMessage(#"{"id":"file","type":"tool","content":{"toolName":"read_file","input":{"path":"src/main.swift"}}}"#)
+        precondition(!fileTool.isCommandTool && fileTool.toolSummary == "src/main.swift")
         let reported = try readMessage(messageReport)
         precondition(reported.displayText == "原文 ✨")
         var meter = AARuntime()

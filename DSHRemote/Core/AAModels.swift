@@ -88,8 +88,19 @@ struct AATimelineItem: Decodable, Identifiable, Hashable {
 
     var isUser: Bool { role == "user" }
 
+    // Prune records are structural timeline items. Match their metadata,
+    // leaving user messages and tool output that discuss compaction intact.
+    var isContextCompaction: Bool {
+        guard !isUser, type != "tool" else { return false }
+        return type == "compact" || type == "compaction/prune"
+            || content?.string("eventType") == "compaction/prune"
+            || source?.string("eventType") == "compaction/prune"
+            || (type == "system" && content?.string("kind") == "compact")
+    }
+
     /// 提取可显示的正文（message 取 text，tool 取标题+输出，system 取 text）。
     var displayText: String {
+        if isContextCompaction { return "上下文已压缩" }
         guard let content else { return "" }
         switch type {
         case "message":
@@ -103,6 +114,28 @@ struct AATimelineItem: Decodable, Identifiable, Hashable {
         default:
             return content.string("text") ?? content.fallbackText
         }
+    }
+
+    var isCommandTool: Bool {
+        guard type == "tool" else { return false }
+        if content?.string("kind") == "command" { return true }
+        let name = (content?.string("toolName") ?? "").lowercased()
+        return ["bash", "pwsh", "powershell", "shell", "terminal", "exec", "exec_command", "shell_command"].contains(name)
+    }
+
+    var toolSummary: String {
+        guard type == "tool", let content else { return "" }
+        let rawInput = content["input"]
+        // The bridge normally sends an object. Older records can carry JSON text.
+        let input = rawInput?.stringValue.flatMap {
+            try? JSONDecoder().decode(JSONValue.self, from: Data($0.utf8))
+        } ?? rawInput
+        for value in [input?.string("description"), content.string("description")].compactMap({ $0 }) {
+            let description = value.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            if !description.isEmpty { return description }
+        }
+        if isCommandTool { return "执行命令" }
+        return input?.string("path") ?? input?.string("query") ?? ""
     }
 
     var toolTitle: String? {

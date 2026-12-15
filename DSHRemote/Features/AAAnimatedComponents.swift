@@ -12,20 +12,21 @@ struct AAChatDocument: UIViewRepresentable {
     var motion: AAMotionProfile
     var topInset: CGFloat
     var bottomInset: CGFloat
-    var keyboard: Bool
     var preview: String?
     var replay: Int
     var detail = false
     var jumpRequest = 0
     var onOpen: (String) -> Void = { _ in }
     var onDismissKeyboard: () -> Void = {}
+    var onJumpVisibility: (Bool) -> Void = { _ in }
     @ScaledMetric(relativeTo: .body) private var pointSize: CGFloat = 17
 
     init(rows: [AAChatRow], loaded: Bool = true, running: Bool = false, sent: String? = nil,
          origin: CGPoint = .zero, motion: AAMotionProfile = AAMotionProfile(),
-         topInset: CGFloat = 0, bottomInset: CGFloat = 0, keyboard: Bool = false,
+         topInset: CGFloat = 0, bottomInset: CGFloat = 0,
          preview: String? = nil, replay: Int = 0, detail: Bool = false, jumpRequest: Int = 0,
-         onOpen: @escaping (String) -> Void = { _ in }, onDismissKeyboard: @escaping () -> Void = {}) {
+         onOpen: @escaping (String) -> Void = { _ in }, onDismissKeyboard: @escaping () -> Void = {},
+         onJumpVisibility: @escaping (Bool) -> Void = { _ in }) {
         self.rows = rows
         self.loaded = loaded
         self.running = running
@@ -34,13 +35,13 @@ struct AAChatDocument: UIViewRepresentable {
         self.motion = motion
         self.topInset = topInset
         self.bottomInset = bottomInset
-        self.keyboard = keyboard
         self.preview = preview
         self.replay = replay
         self.detail = detail
         self.jumpRequest = jumpRequest
         self.onOpen = onOpen
         self.onDismissKeyboard = onDismissKeyboard
+        self.onJumpVisibility = onJumpVisibility
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -81,7 +82,6 @@ struct AAChatDocument: UIViewRepresentable {
         private var previousSize: CGFloat = 0
         private var previousSent: String?
         private var previousInsets = CGSize.zero
-        private var previousKeyboard = false
         private var previousMotion: AAMotionProfile?
         private var previousScene: String?
         private var previousReplay = -1
@@ -95,9 +95,10 @@ struct AAChatDocument: UIViewRepresentable {
             previous.removeAll()
             previousSize = 0
             previousInsets = .zero
-            previousKeyboard = false
             previousReplay = -1
             previousMotion = nil
+            previousJump = parent.jumpRequest
+            parent.onJumpVisibility(false)
             if let page = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "ChatWeb") {
                 web.loadFileURL(page, allowingReadAccessTo: Bundle.main.bundleURL)
             }
@@ -130,6 +131,8 @@ struct AAChatDocument: UIViewRepresentable {
                 parent.onOpen(id)
             } else if value["dismiss"] as? Bool == true {
                 parent.onDismissKeyboard()
+            } else if let visible = value["showJump"] as? Bool {
+                parent.onJumpVisibility(visible)
             }
         }
 
@@ -149,10 +152,6 @@ struct AAChatDocument: UIViewRepresentable {
                 guard previousReplay != parent.replay || previousScene != preview || previousMotion != parent.motion else { return }
                 previousScene = preview
                 previousReplay = parent.replay
-                if parent.jumpRequest != previousJump {
-                    previousJump = parent.jumpRequest
-                    web.evaluateJavaScript("window.chatJump && window.chatJump()")
-                }
                 previousMotion = parent.motion
                 web.callAsyncJavaScript("window.previewChat(scene, timings)",
                                         arguments: ["scene": preview, "timings": parent.motion.webTimes],
@@ -161,14 +160,16 @@ struct AAChatDocument: UIViewRepresentable {
             }
             // Resizing the input must not rebuild messages or restart their animations.
             let insets = CGSize(width: parent.topInset, height: parent.bottomInset)
-            if insets != previousInsets || previousKeyboard != parent.keyboard {
-                previousKeyboard = parent.keyboard
+            if insets != previousInsets {
                 previousInsets = insets
-                web.callAsyncJavaScript("window.chatInsets(topInset, bottomInset, keyboard)",
+                web.callAsyncJavaScript("window.chatInsets(topInset, bottomInset)",
                                         arguments: ["topInset": Double(parent.topInset),
-                                                    "bottomInset": Double(parent.bottomInset),
-                                                    "keyboard": parent.keyboard],
+                                                    "bottomInset": Double(parent.bottomInset)],
                                         in: nil, in: .page, completionHandler: nil)
+            }
+            if parent.jumpRequest != previousJump {
+                previousJump = parent.jumpRequest
+                web.evaluateJavaScript("window.chatJump()")
             }
             let order = parent.rows.map(\.id)
             let changes = parent.rows.compactMap { row -> [String: Any]? in
@@ -190,7 +191,7 @@ struct AAChatDocument: UIViewRepresentable {
                 "running": parent.running, "sent": parent.sent ?? "", "detail": parent.detail,
                 "local": parent.rows.contains { $0.id == parent.sent && $0.item.isLocal }
             ]
-            web.callAsyncJavaScript("window.renderChat(data)", arguments: ["data": payload],
+            web.callAsyncJavaScript("window.enqueueChat(data)", arguments: ["data": payload],
                                     in: nil, in: .page, completionHandler: nil)
         }
 
@@ -198,20 +199,23 @@ struct AAChatDocument: UIViewRepresentable {
             let item = row.item
             let content = item.content
             var data: [String: Any] = ["id": row.id, "active": item.active]
-            if item.type == "tool" {
+            if item.isContextCompaction {
+                data["kind"] = "status"
+                data["text"] = item.displayText
+            } else if item.type == "tool" {
                 let input = content?["input"]
                 let name = content?.string("toolName") ?? ""
                 data["kind"] = "tool"
                 data["title"] = item.toolTitle ?? "工具调用"
                 data["error"] = content?["isError"]?.boolValue == true || item.status == "failed"
-                data["summary"] = input?.string("command") ?? input?.string("path") ?? input?.string("query") ?? ""
+                data["summary"] = item.toolSummary
                 if parent.detail {
                     data["input"] = input?.displayText ?? ""
                     let output = content?["output"]?.displayText ?? ""
                     let result = content?["result"]
                     let fragments = result?.arrayValue?.compactMap { $0.string("text") }.joined(separator: "\n") ?? ""
                     data["output"] = !output.isEmpty ? output : (!fragments.isEmpty ? fragments : result?.displayText ?? "")
-                    data["terminal"] = ["shell", "bash", "terminal", "exec", "powershell"].contains {
+                    data["terminal"] = item.isCommandTool || ["shell", "bash", "terminal", "exec", "powershell"].contains {
                         name.localizedCaseInsensitiveContains($0)
                     }
                 }

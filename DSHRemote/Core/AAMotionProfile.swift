@@ -154,7 +154,9 @@ struct AAMotionProfile: Equatable {
 
     /// A reproducible preset, never including the current session or its content.
     var parameterText: String {
-        var lines = ["DSH Remote 0.8.5 · 动效参数", "整体速度 \(speedText)", "基础时长（毫秒，未除以整体速度）"]
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        let heading = version.map { "DSH Remote \($0) · 动效参数" } ?? "DSH Remote · 动效参数"
+        var lines = [heading, "整体速度 \(speedText)", "基础时长（毫秒，未除以整体速度）"]
         for group in AAMotionGroup.allCases {
             let entries = group.fields.map { "\($0.spec.title) \(self[$0])" }
             lines.append("【\(group.rawValue)】" + entries.joined(separator: "，"))

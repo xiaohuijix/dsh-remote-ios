@@ -2,7 +2,6 @@
 (() => {
   const root = document.querySelector('main');
   const running = document.querySelector('#running');
-  const bottom = document.querySelector('#bottom');
   const space = document.querySelector('#space');
   const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
   const post = data => window.webkit?.messageHandlers?.chat?.postMessage(data);
@@ -101,9 +100,14 @@
   function response(el,row,animate) {
     const groups = blocks(row.text,row.active);
     let changed=false;
-    groups.forEach(({html},i) => {
+    groups.forEach(({type,html},i) => {
       const old = el.children[i];
       if (old?.html === html) return;
+      if (type==='paragraph_open' && old?.lineStarts && !old.pending && animate && !reduced() &&
+          ChatMotion.extend(old,html)) {
+        changed=true;
+        return;
+      }
       const part=make('div','piece');
       part.html=html;
       part.innerHTML=html;
@@ -124,7 +128,7 @@
     }
     if (!changed) return false;
     if (el.timer) { clearTimeout(el.timer); el.timer=0; }
-    ChatMotion.drain(el,layout);
+    ChatMotion.drain(el,scheduleFollowLayout);
     return true;
   }
 
@@ -207,9 +211,13 @@
 
   let pinned=null, follow=true, started=null, timer, lastSent=null, first=true;
   let landing=0, resizeFrame=0, topInset=0, bottomInset=0;
-  document.querySelector('#dismissKeyboard').onclick=()=>post({dismiss:true});
-  window.chatInsets=(top,bottom,keyboard=false)=>{
-    document.body.classList.toggle('keyboard',keyboard);
+  let showsJump=false;
+  function setJumpVisibility(visible) {
+    if (visible===showsJump || document.body.classList.contains('preview')) return;
+    showsJump=visible;
+    post({showJump:visible});
+  }
+  window.chatInsets=(top,bottom)=>{
     const nextTop=Math.max(0,Number(top)||0), nextBottom=Math.max(0,Number(bottom)||0);
     if (nextTop===topInset && nextBottom===bottomInset) return;
     if (pinned) landing+=nextTop-topInset;
@@ -290,10 +298,10 @@
     if (!follow) {
       ChatMotion.unrevealed(performance.now());
       trimSpace();
-      bottom.hidden=realEnd()-scrollY<4;
+      setJumpVisibility(realEnd()-scrollY>=4);
       return;
     }
-    bottom.hidden=true;
+    setJumpVisibility(false);
     const end=Math.max(floor,realEnd());
     if ((!animate && !journey) || reduced()) {
       stopJourney();
@@ -309,9 +317,16 @@
     if (journey.holding && scrollY<previousY) scrollTo(0,previousY);
     if (!followFrame) advanceFollow(document.timeline.currentTime??performance.now());
   }
+  let contentChanged=false;
+  function scheduleFollowLayout() { contentChanged=true; resize(); }
   function resize() {
     if (resizeFrame) return;
-    resizeFrame=requestAnimationFrame(()=>{resizeFrame=0;layout()});
+    resizeFrame=requestAnimationFrame(()=>{
+      resizeFrame=0;
+      const animate=contentChanged;
+      contentChanged=false;
+      layout(animate);
+    });
   }
   function fly(el,origin,oldY) {
     if (reduced()) return;
@@ -322,8 +337,10 @@
     if (delta>0) {
       for (let prev=el.previousElementSibling;prev;prev=prev.previousElementSibling) {
         const box=prev.getBoundingClientRect();
-        if (box.bottom+delta<0) break;
-        if (box.top<innerHeight) history.push(prev);
+        if (box.bottom+delta<topInset) break;
+        // Only the rows the user saw before tapping Send need a FLIP
+        // transform. Long jumps can skip dozens of offscreen articles.
+        if (box.top+delta<innerHeight-bottomInset) history.push(prev);
       }
     }
     // The input itself is under glass and outside the clipped stream.
@@ -353,16 +370,6 @@
     const tick=()=>running.lastElementChild.textContent='深度求索中，用时 '+Math.max(1,Math.floor((Date.now()-started)/1000))+' 秒 …';
     tick();timer=setInterval(tick,1000);
   }
-  // Native control surface: the floating jump-to-latest button lives in
-  // SwiftUI now, so expose one entry point the host can call.
-  window.chatJump = () => {
-    stopJourney();
-    follow = true;
-    pinned = null;
-    setSpace(0);
-    scrollTo(0, Math.max(floor, realEnd()));
-    bottom.hidden = true;
-  };
   window.renderChat = data => {
     ChatMotion.configure(data.timings);
     if (document.documentElement.style.fontSize!==data.font+'px') document.documentElement.style.fontSize=data.font+'px';
@@ -398,6 +405,27 @@
     if (dirty || launch) layout(!first && !launch,oldY);
     if (launch) fly(sent,data.origin,oldY);
     first=false;
+  };
+  // Apply at most one streaming patch per frame. Each payload contains
+  // only changed rows; merge those by ID and use the newest order.
+  let queuedChat, chatFrame=0;
+  const queuedRows=new Map();
+  function flushChat() {
+    chatFrame=0;
+    const data=queuedChat;
+    queuedChat=null;
+    if (!data) return;
+    data.changes=Array.from(queuedRows.values());
+    queuedRows.clear();
+    window.renderChat(data);
+  }
+  window.enqueueChat=data=>{
+    queuedChat=data;
+    for (const row of data.changes) queuedRows.set(row.id,row);
+    if (first || data.sent!==lastSent || data.detail) {
+      if (chatFrame) cancelAnimationFrame(chatFrame);
+      flushChat();
+    } else if (!chatFrame) chatFrame=requestAnimationFrame(flushChat);
   };
   // An isolated WKWebView drives these scenes using the same renderer as chat.
   // No real session data, external calls, or synthetic messages in the live timeline.
@@ -456,7 +484,7 @@
     floor=0;
     follow=false;
     manualY=scrollY;
-    bottom.hidden=realEnd()-scrollY<4;
+    setJumpVisibility(realEnd()-scrollY>=4);
     releaseAfterScroll();
   }
   document.addEventListener('touchstart',()=>{touching=true;clearTimeout(releaseTimer)},{passive:true});
@@ -473,10 +501,16 @@
     // through the spacer. Resume only when travelling toward newer messages.
     if (distance>=-1 && distance<4 && scrollY>manualY) follow=true;
     manualY=scrollY;
-    bottom.hidden=distance<4;
+    setJumpVisibility(distance>=4);
     releaseAfterScroll();
   },{passive:true});
-  bottom.onclick=returnToLatest;
+  window.chatJump=()=>{
+    if (chatFrame) {
+      cancelAnimationFrame(chatFrame);
+      flushChat();
+    }
+    returnToLatest();
+  };
   document.addEventListener('click',event=>{
     if (!event.target.closest('button,a') && !getSelection()?.toString()) post({dismiss:true});
   });

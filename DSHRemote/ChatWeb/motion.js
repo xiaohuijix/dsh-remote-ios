@@ -80,7 +80,7 @@ window.ChatMotion = (() => {
 
   // Measure laid-out text, including soft wraps, without probing every character.
   // A Range can report several fragments on one line for bidi text or rich spans.
-  function linesOf(part) {
+  function linesOf(nodes) {
     const lines = [], range = document.createRange();
     function add(node,start,end,box) {
       if (!box || !box.height) return;
@@ -128,7 +128,7 @@ window.ChatMotion = (() => {
         } else node.childNodes.forEach(walk);
       }
     }
-    walk(part);
+    nodes.forEach(walk);
     return lines;
   }
 
@@ -214,28 +214,34 @@ window.ChatMotion = (() => {
     return height;
   }
 
-  function reveal(part, start, previous) {
+  function reveal(part, start, previous, added) {
     const atomic = part.matches(':has(> .table),:has(> pre),:has(> hr)');
     const table = part.firstElementChild?.classList.contains('table');
     const {rise,inlineRise}=riseFrames();
     const duration = table ? times.tableDuration : times.lineRise+times.lineReturn;
-    const lines = atomic ? [] : linesOf(part);
+    const lines = atomic ? [] : linesOf(added ?? [part]);
     const time = now();
-    const starts = [];
-    for (let n=0; n<Math.max(1,lines.length); ++n) {
-      const old = previous?.[n];
-      starts.push(old ?? Math.max(start, (starts[n-1] ?? -Infinity) + times.lineGap));
+    const prefix = added ? previous.length : 0;
+    const starts = added ? [...previous] : [];
+    for (let n=prefix; n<prefix+Math.max(1,lines.length); ++n) {
+      starts.push(previous?.[n] ?? Math.max(start, (starts.at(-1) ?? -Infinity) + times.lineGap));
     }
     part.lineStarts = starts;
     // Measure once before inserting animated spans. The scroll target only
     // includes lines that have begun appearing, not the whole future answer.
+    const last = lines.at(-1)?.bottom;
+    const lastInPart = last==null ? 0 : last-part.getBoundingClientRect().top;
     if (starts.at(-1)>time) {
-      part.cursor=-1;
+      const oldTail=part.revealTail;
+      const oldCursor=part.cursor;
+      const growth=lastInPart-(part.lastLineBottom ?? lastInPart);
+      const carry=added ? previous.map((_,i)=>Math.max(0,(oldTail?.[i] ?? 0)+growth)) : [];
+      part.cursor=added ? (pendingLines.has(part) ? oldCursor : prefix-1) : -1;
       part.fullHeight=part.offsetHeight;
+      part.revealTail=carry.concat(lines.map(line=>Math.max(0,last-line.bottom)));
       pendingLines.add(part);
-      const last=lines.at(-1)?.bottom;
-      part.revealTail=lines.map(line=>Math.max(0,last-line.bottom));
     }
+    part.lastLineBottom=lastInPart;
     // Paragraph pause is extra silence on the normal line cadence.
     // Never block the next paragraph on the spring's settling tail.
     part.nextAt = starts.at(-1) + (atomic ? duration : times.lineGap);
@@ -246,11 +252,12 @@ window.ChatMotion = (() => {
 
     // Inline positioning preserves shaping, selectable text and live links. Reverse
     // traversal keeps each remaining text range valid as the tail is split off.
-    for (let i=lines.length-1; i>=0; --i) {
+    for (let index=lines.length-1; index>=0; --index) {
+      const i=prefix+index;
       if (starts[i]+duration+times.lineRise*.18<=time) continue;
       // A short phase difference across a visual line is enough to be seen.
       // Bound active spans for pasted long replies and preserve existing layout.
-      const units=runs(lines[i],Math.max(1,Math.min(24,Math.floor(180/lines.length))));
+      const units=runs(lines[index],Math.max(1,Math.min(24,Math.floor(180/lines.length))));
       const phase=times.lineRise*Math.min(.18,.016*(units.length-1))/Math.max(1,units.length-1);
       for (let j=units.length-1; j>=0; --j) {
         const {node,start,end}=units[j];
@@ -270,6 +277,27 @@ window.ChatMotion = (() => {
         }
       }
     }
+  }
+
+  // An unchanged paragraph prefix followed by a hard break can be extended
+  // without remeasuring or restarting the already visible lines. Edits to
+  // Markdown structure still use the complete render path.
+  function extend(part, html) {
+    const old=part.html;
+    const close='</p>\n';
+    if (!old.startsWith('<p>') || !old.endsWith(close) || !html.endsWith(close) ||
+        part.childElementCount!==1 || part.firstElementChild.tagName!=='P') return false;
+    const prefix=old.slice(0,-close.length);
+    if (!html.startsWith(prefix+'<br>\n')) return false;
+    const tail=html.slice(prefix.length,-close.length);
+    if (tail.includes('</p>')) return false;
+    const template=document.createElement('template');
+    template.innerHTML=tail;
+    const added=[...template.content.childNodes];
+    part.firstElementChild.append(template.content);
+    part.html=html;
+    reveal(part,now(),part.lineStarts,added);
+    return true;
   }
 
   // Delayed blocks occupy no space until they start, otherwise auto-scroll
@@ -298,5 +326,5 @@ window.ChatMotion = (() => {
     }
   }
 
-  return {flight,drain,configure,times,unrevealed};
+  return {flight,drain,configure,times,unrevealed,extend};
 })();

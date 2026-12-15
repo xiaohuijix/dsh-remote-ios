@@ -12,6 +12,8 @@ struct AAChatView: View {
     @State private var restoreFocus = false
     @State private var composerHeight: CGFloat = 67
     @State private var jumpRequest = 0
+    @State private var showsJump = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
 
     private enum ChatSheet: Identifiable {
@@ -41,6 +43,11 @@ struct AAChatView: View {
                 .padding(.top, -top)
                 .padding(.bottom, -bottom)
                 .frame(width: viewport.size.width, height: viewport.size.height)
+                .overlay(alignment: .bottom) {
+                    floatingControls(width: viewport.size.width)
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, composerHeight + 12)
+                }
                 .overlay(alignment: .bottom) {
                     inputArea
                         .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: {
@@ -137,26 +144,12 @@ struct AAChatView: View {
         AAChatDocument(rows: model.timeline.rows, loaded: model.ready, running: model.session.isRunning || model.sending,
                        sent: model.lastSendID, origin: CGPoint(x: sendOrigin.x, y: sendOrigin.y + top),
                        motion: motion, topInset: top, bottomInset: bottom,
-                       keyboard: focused && keyboardVisible, jumpRequest: jumpRequest, onOpen: { id in
+                       jumpRequest: jumpRequest, onOpen: { id in
             focused = false
             sheet = .detail(id)
-        }, onDismissKeyboard: { focused = false })
-        .overlay(alignment: .bottomTrailing) {
-            VStack(spacing: 10) {
-                if keyboardVisible {
-                    floatingButton("keyboard.chevron.compact.down", "收起键盘") {
-                        focused = false
-                    }
-                    .transition(.scale.combined(with: .opacity))
-                }
-                floatingButton("arrow.down", "回到最新") {
-                    jumpRequest += 1
-                }
-            }
-            .padding(.trailing, 16)
-            .padding(.bottom, bottom + 12)
-            .animation(.snappy(duration: 0.22), value: keyboardVisible)
-        }
+        }, onDismissKeyboard: { focused = false }, onJumpVisibility: { visible in
+            if showsJump != visible { showsJump = visible }
+        })
         .overlay {
             if !model.ready && model.loading {
                 ProgressView()
@@ -171,17 +164,40 @@ struct AAChatView: View {
         }
     }
 
-    /// 原生玻璃浮动按钮，替代原先 Web 层的 #bottom / #dismissKeyboard。
-    private func floatingButton(_ systemName: String, _ label: String,
+    private func floatingControls(width: CGFloat) -> some View {
+        let keyboard = focused && keyboardVisible
+        return ZStack(alignment: .trailing) {
+            if model.ready && showsJump {
+                floatingButton("arrow.down", "回到最新消息", diameter: keyboard ? 34 : 40) {
+                    jumpRequest += 1
+                }
+                .offset(x: keyboard ? 38 - width / 2 : 0)
+                .transition(.opacity)
+            }
+            if keyboard {
+                floatingButton("keyboard.chevron.compact.down", "收起键盘", diameter: 40) {
+                    focused = false
+                }
+                .transition(.scale(scale: 0.85).combined(with: .opacity))
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .trailing)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.27), value: keyboard)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: showsJump)
+    }
+
+    private func floatingButton(_ systemName: String, _ label: String, diameter: CGFloat,
                                 action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: systemName)
-                .font(.system(size: 16, weight: .semibold))
-                .frame(width: 40, height: 40)
+                .font(.system(size: diameter * 0.4, weight: .semibold))
+                .frame(width: diameter, height: diameter)
+                .modifier(FloatingGlassCapsule())
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
-        .modifier(FloatingGlassCapsule())
     }
 
     private var inputArea: some View {

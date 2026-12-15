@@ -71,6 +71,10 @@ struct AAChatComposer: View {
         .overlay(alignment: .bottomLeading) { plus }
         .padding(.vertical, expanded ? 6 : 7)
         .padding(.horizontal, 7)
+        .background {
+            // Fill the gaps around the field without taking taps from the controls.
+            Color.clear.contentShape(capsule).onTapGesture { focused.wrappedValue = true }
+        }
         .modifier(ComposerSurface(shape: capsule))
         .contentShape(capsule)
         .padding(.horizontal, expanded ? 8 : 15)
@@ -131,6 +135,7 @@ struct AAChatComposer: View {
         }
         .buttonStyle(ComposerSendStyle())
         .disabled(state != .ready)
+        .allowsHitTesting(state == .ready)
         .accessibilityLabel(state.label)
         .animation(reduceMotion ? nil : .easeOut(duration: motion.seconds(.sendButton)), value: state)
     }
@@ -185,7 +190,8 @@ struct AAChatComposer: View {
                             .stroke(style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
                             .rotationEffect(.degrees(-90))
                     }.frame(width: 10, height: 10)
-                    Text("上下文 " + (runtime.fraction?.formatted(.percent.precision(.fractionLength(0))) ?? runtime.context?.formatted(.number.notation(.compactName)) ?? "—"))
+                    Text(runtime.fraction?.formatted(.percent.precision(.fractionLength(0)))
+                         ?? runtime.context?.formatted(.number.notation(.compactName)) ?? "—")
                 }
                 Text("共 " + (runtime.total.map { $0.formatted(.number.notation(.compactName).precision(.fractionLength(0...1))) } ?? "—") + " tok")
             }
@@ -193,6 +199,7 @@ struct AAChatComposer: View {
             .foregroundStyle(.secondary).frame(minHeight: 44)
         }
         .buttonStyle(.plain)
+        .accessibilityLabel("上下文占用与总用量")
         .accessibilityHint("查看用量明细")
     }
 

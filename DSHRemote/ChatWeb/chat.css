@@ -35,8 +35,6 @@ article {min-width:0}
 .user {display:flex;justify-content:flex-end;margin:15px 0 18px}
 .bubble {position:relative; padding:.53em .94em; min-width:2em; max-width:85%; white-space:pre-wrap;
   border-radius:1.32em; background:var(--bubble); color:var(--ink);font-size:.94rem; line-height:1.38}
-.bubble:after {content:"";position:absolute;bottom:-4px;right:4px;width:13px;height:10px;
-  background:var(--bubble);clip-path:polygon(0 0,82% 0,81% 43%,100% 99%,54% 79%,19% 48%)}
 .file {display:block;font-size:.83em;font-weight:500;margin:.18em 0}
 .assistant {margin:6px 0 12px}
 .status {font-size:.81rem;color:var(--muted);padding:7px 0}
@@ -61,34 +59,6 @@ article {min-width:0}
   background-clip:text; -webkit-text-fill-color:transparent; animation:glow var(--shimmer,1500ms) linear infinite
 }
 @keyframes glow {to {background-position:0 0}}
-/* Both controls keep a 44 pt hit area as the arrow contracts.
-   The native SwiftUI overlay owns these two now, so hide the web twins. */
-.floater {position:fixed;right:16px;bottom:calc(13px + var(--footer,0px));z-index:2;
-  width:44px;height:44px;display:grid;place-items:center;padding:0}
-.floater span {display:grid;place-items:center;width:40px;height:40px;border-radius:50%;
-  background:
-    linear-gradient(145deg, rgba(255,255,255,.20), rgba(255,255,255,.05) 45%, rgba(255,255,255,.10));
-  border:1px solid rgba(255,255,255,.24);
-  -webkit-backdrop-filter:blur(22px) saturate(185%) brightness(1.06);
-  backdrop-filter:blur(22px) saturate(185%) brightness(1.06);
-  box-shadow:
-    0 6px 20px rgba(0,0,0,.20),
-    inset 0 1px 1px rgba(255,255,255,.55),
-    inset 0 -1px 1px rgba(255,255,255,.10);
-  transition:transform .18s cubic-bezier(.22,.74,.23,1),box-shadow .18s ease;
-}
-.floater:active span {transform:scale(.94);box-shadow:0 3px 10px rgba(0,0,0,.22),inset 0 1px 1px rgba(255,255,255,.45)}
-.floater svg {width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-#dismissKeyboard svg {stroke-width:1.6}
-#dismissKeyboard {visibility:hidden;pointer-events:none;opacity:0;transform:scale(.76)}
-.keyboard #dismissKeyboard {visibility:visible;pointer-events:auto;opacity:1;transform:none}
-.keyboard #bottom {transform:translateX(calc(38px - 50vw))}
-.keyboard #bottom span {transform:scale(.85)}
-@media (prefers-reduced-motion:no-preference) {
-  #bottom,#bottom span {transition:transform .34s cubic-bezier(.22,.74,.23,1)}
-  #dismissKeyboard {transition:opacity .12s,transform .16s,visibility 0s .16s}
-  .keyboard #dismissKeyboard {transition-delay:.09s,.09s,0s}
-}
 .prose {font-family:DSHReading,'Songti SC',serif;font-size:1.03rem;line-height:1.63}
 .prose > :first-child, .piece > :first-child {margin-top:0}
 .prose > :last-child, .piece > :last-child {margin-bottom:0}
@@ -136,7 +106,6 @@ body.preview {padding:3px 17px 10px}
 .preview .assistant {margin-block:3px}
 .preview .prose {line-height:1.52}
 .preview .user {margin-top:9px}
-.preview #bottom {display:none}
 
 /* Messages continue under the floating controls. Two short, masked passes
    graduate the blur without tinting or filtering the whole scrolling page. */
@@ -160,7 +129,3 @@ body.hasFooter {padding-bottom:calc(18px + var(--footer))}
   .edge::after {backdrop-filter:none;-webkit-backdrop-filter:none;background:var(--paper);
     mask-image:linear-gradient(var(--toward), transparent,#000 18%)}
 }
-
-/* The two floating controls are native SwiftUI now; keep only their layout
-   hooks in the document so nothing renders twice. */
-#bottom, #dismissKeyboard {display:none !important}
